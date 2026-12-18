@@ -438,7 +438,7 @@ class Desk:
         if missing:
             needs = plan["amount"] > config.MISSING_APPROVAL_CENTS
         else:
-            needs = money_move and plan["amount"] > config.APPROVAL_THRESHOLD_CENTS
+            needs = money_move and plan.get("kind") != "spoiled" and plan["amount"] > config.APPROVAL_THRESHOLD_CENTS
         if not office and not needs:
             return self.execute(t, plan)
         tid = t["id"]
@@ -572,7 +572,7 @@ class Desk:
         elif intent == "swap":
             return self.swap(t, sub, base)
         else:
-            return self.address(t, order, base, recv, dated=not (sub or order or {}).get("delivery_day"))
+            return self.address(t, order, base, recv, dated=bool((order or {}).get("delivery_date")) or not (sub or order or {}).get("delivery_day"))
         return self.gate_or_run(t, plan)
 
     def kitchen_cutoffs(self):
@@ -696,7 +696,7 @@ class Desk:
         return None
 
     def order_date(self, order):
-        return self.local_date(pick(order or {}, "delivered_at", "delivered"), (order or {}).get("tz") or config.DEFAULT_TZ)
+        return self.local_date(pick(order or {}, "delivery_date", "delivered_at", "delivered"), (order or {}).get("tz") or config.DEFAULT_TZ)
 
     def address(self, t, order, base, recv=None, dated=True):
         tid = t["id"]

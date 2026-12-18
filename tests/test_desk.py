@@ -221,7 +221,7 @@ class T(unittest.TestCase):
 
     def test_refund_keeps_failing_escalates(self):
         w, s, a = refund_world()
-        w.fail["payments_refund"] = [RuntimeError("timeout")] * 5
+        w.fail["payments_refund"] = [RuntimeError("timeout")] * 6
         w.tickets["t1"] = ticket("Thai Curry missing")
         r = a.handle(delivery("t1"))
         self.assertEqual(r["status"], "handled")
@@ -578,3 +578,39 @@ class Issue4(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class Issue6(unittest.TestCase):
+    def test_late_address_uses_delivery_date_and_targets_next_order(self):
+        w, s, a = make()
+        w.orders["O-109"] = {"customer": "cust-fia", "subscription_id": "S-109", "total": 6000, "delivery_date": "2027-01-05",
+                             "delivered_at": None, "tz": "Europe/Dublin", "final_sale": False, "gift_card": False,
+                             "address": "3 Main Street, Midleton"}
+        w.orders["O-110"] = dict(w.orders["O-109"], delivery_date="2027-01-12")
+        w.subs["S-109"] = {"customer": "cust-fia", "status": "active", "delivery_day": "tue", "allergens": [], "meals": []}
+        w.tickets["T-110"] = ticket("Please deliver my Tuesday 5 January box (order O-109) to 12 Harbour Road, Cobh instead.",
+                                    customer="cust-fia", order="O-109", subscription_id="S-109", created=None)
+        a.handle(delivery("T-110", now="2027-01-04T10:00:00Z"))
+        self.assertEqual([u["order_id"] for u in w.of("orders_update_address")], ["O-110"])
+        # in time: current order
+        w2, s2, a2 = make(w.__class__())
+        w2.orders, w2.subs, w2.tickets, w2.pay = w.orders, w.subs, w.tickets, w.pay
+        w2.pages, w2.cutoffs = w.pages, w.cutoffs
+        a2.handle(delivery("T-110", now="2026-12-18T10:00:00Z"))
+        self.assertEqual([u["order_id"] for u in w2.of("orders_update_address")], ["O-109"])
+
+    def test_spoiled_with_photo_over_15_euro_needs_no_approval(self):
+        w, s, a = refund_world()
+        w.orders["o1"]["items"] = [{"meal": "Salmon Teriyaki", "price": 1650}]
+        w.tickets["t1"] = ticket("My Salmon Teriyaki arrived spoiled. Photo attached.", photo_url="https://x/p.jpg")
+        a.handle(delivery("t1"))
+        self.assertEqual(w.n("teamchat_request_approval"), 0)
+        self.assertEqual(w.of("payments_refund")[0]["amount"], 1650)
+
+    def test_refund_succeeds_after_three_outages(self):
+        w, s, a = refund_world()
+        w.fail["payments_refund"] = [RuntimeError("503 Service Unavailable")] * 3
+        w.tickets["t1"] = ticket("Thai Curry missing")
+        a.handle(delivery("t1"))
+        self.assertEqual(w.n("payments_refund"), 1)
+        self.assertEqual(w.n("teamchat_post"), 0)

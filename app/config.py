@@ -30,7 +30,8 @@ REPEAT_COMPLAINT_THRESHOLD = 3
 MAX_HISTORY_TICKETS = 25
 
 # Payments brown-out handling
-REFUND_ATTEMPTS = 3
+REFUND_RETRIES = 3  # retries after the first attempt
+REFUND_ATTEMPTS = 1 + REFUND_RETRIES
 
 # Order statuses meaning the box is already packed / on its way
 PACKED_STATUSES = ("packed", "out_for_delivery", "out for delivery", "shipped", "delivered", "dispatched")
