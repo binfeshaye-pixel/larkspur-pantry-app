@@ -396,9 +396,9 @@ class Desk:
             return self.hand_off(t, "outside the refund window or uncertain dates", order=oid,
                                  customer_body="Thanks for letting us know, and sorry about this. Your request is being reviewed "
                                                "by the team and we'll come back to you soon.")
-        plan = {"type": "refund" if kind == "missing" else "credit", "ticket": tid, "order": oid,
+        plan = {"type": "refund", "kind": kind, "ticket": tid, "order": oid,
                 "amount": price, "item": name or "", "customer": cust}
-        if plan["type"] == "refund":
+        if plan["type"] == "refund":  # both missing and spoiled items are card refunds now
             pay = self.call("payments_get", {"order_id": oid})
             rem = to_cents(pay.get("remaining", pay.get("remaining_cents")), "remaining") if isinstance(pay, dict) else None
             if rem is not None:
@@ -434,10 +434,15 @@ class Desk:
         cust = plan.get("customer") or t["customer"]
         office = str(cust).startswith(config.OFFICE_PREFIX)
         money_move = plan["type"] in ("refund", "credit")
-        if not office and not (money_move and plan["amount"] > config.APPROVAL_THRESHOLD_CENTS):
+        missing = plan.get("kind") == "missing" and plan["type"] == "refund"
+        if missing:
+            needs = plan["amount"] > config.MISSING_APPROVAL_CENTS
+        else:
+            needs = money_move and plan["amount"] > config.APPROVAL_THRESHOLD_CENTS
+        if not office and not needs:
             return self.execute(t, plan)
         tid = t["id"]
-        channel = config.OFFICE_CHANNEL if office else config.APPROVAL_CHANNEL
+        channel = config.OFFICE_CHANNEL if office else (config.MISSING_APPROVAL_CHANNEL if missing else config.APPROVAL_CHANNEL)
         r = self.call("teamchat_request_approval", {
             "channel": channel, "subject": (str(plan.get("order") or tid) if office else tid), "amount": int(plan.get("amount") or 0),
             "reason": "%s on order %s (ticket %s)" % (plan["type"], plan.get("order") or "-", tid),
@@ -842,7 +847,8 @@ class Desk:
         for _ in range(config.REFUND_ATTEMPTS):
             try:
                 r = self.call("payments_refund", {"order_id": oid, "amount": amount,
-                                                  "reason": "Missing item, ticket %s" % tid, "idempotency_key": key})
+                                                  "reason": "%s item, ticket %s" % ("Spoiled" if plan.get("kind") == "spoiled" else "Missing", tid),
+                                                  "idempotency_key": key})
             except Exception as e:
                 if not is_outage(e):
                     raise

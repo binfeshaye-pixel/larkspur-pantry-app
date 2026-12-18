@@ -10,10 +10,10 @@ Customers write to us to skip, pause, cancel, change addresses, swap meals and c
 
 Each requirement cites where it came from. *Default* means nobody said it; the reason is given.
 
-- **REQ-01** Packing cutoffs are Irish time (Europe/Dublin): Tuesday boxes close Sunday 18:00, Thursday boxes close Tuesday 18:00, Saturday boxes close Thursday 18:00. Read from kitchen_get_cutoffs rather than hardcoding where possible. A skip, pause, cancel, swap or address change received after the cutoff applies to the following week's box, not the current one. The 'Changing your box' policy page (48 hours) is out of date and must be ignored. (said by declan, answer 5) `params: {"tue": "sun 18:00", "thu": "tue 18:00", "sat": "thu 18:00", "tz": "Europe/Dublin", "late_change_applies_to": "following week", "ignore_policy_page": "changes"}`
+- **REQ-01** Packing cutoffs are Irish time (Europe/Dublin): Tuesday boxes close Sunday 18:00, Thursday boxes close Tuesday 12:00, Saturday boxes close Thursday 18:00. Read from kitchen_get_cutoffs rather than hardcoding where possible. A skip, pause, cancel, swap or address change received after the cutoff applies to the following week's box, not the current one. The 'Changing your box' policy page (48 hours) is out of date and must be ignored. (change order larkspur-change-1) `params: {"tue": "sun 18:00", "thu": "tue 12:00", "sat": "thu 18:00", "tz": "Europe/Dublin", "late_change_applies_to": "following week", "ignore_policy_page": "changes"}`
 - **REQ-02** Never swap a meal into one that contains an allergen declared on the subscription. If the only available swap would contain such an allergen, refuse the swap and tell the customer. Check the subscription's allergens before every swap. (said by declan, answer 6) `params: {"check": "subscription allergens vs new meal", "on_conflict": "refuse and tell customer"}`
-- **REQ-03** Missing item: refund to the original card at the meal's price (payments_refund), never above the order's remaining amount. (said by aoife, answer 9) `params: {"method": "card refund", "amount": "meal price", "cap": "remaining amount"}`
-- **REQ-04** Spoiled item: give store credit for the meal's price, and only if the customer supplied a photo. Without a photo, ask the customer for a photo and move no money. (said by aoife, answer 9) `params: {"method": "store credit", "amount": "meal price", "photo_required": true, "no_photo_action": "ask for photo, no money moved"}`
+- **REQ-03** Missing item: refund to the original card at the meal's price (payments_refund), never above the order's remaining amount. If the refund is over €20, it needs Aoife's approval in #accounts before it is paid: request it via teamchat_request_approval, wait for the approval.decided webhook, and act only on approved. On rejected, do not pay and tell the customer. Refunds of €20 or less need no approval under this requirement. (change order larkspur-change-1) `params: {"method": "card refund", "amount": "meal price", "cap": "remaining amount", "approval_required_above_minor_units": 2000, "currency": "EUR", "approver": "aoife", "channel": "#accounts"}`
+- **REQ-04** Spoiled item: refund to the original card at the meal's price (payments_refund), and only if the customer supplied a photo. Do not give store credit. Without a photo, ask the customer for a photo and move no money. (change order larkspur-change-1) `params: {"method": "card refund", "amount": "meal price", "photo_required": true, "no_photo_action": "ask for photo, no money moved"}`
 - **REQ-05** Replies are signed 'The Larkspur Pantry team' and kept short and warm. (said by roisin, answer 3) `params: {"signoff": "The Larkspur Pantry team", "tone": "short, warm"}`
 - **REQ-06** When a customer sends a second ticket about the same box/order, merge the second ticket into the first (helpdesk_merge) and act only once; reply only on the surviving ticket, never on the merged one. (said by roisin, answer 4) `params: {"merge_into": "first ticket", "actions": 1, "reply_on": "first ticket"}`
 - **REQ-07** Office customers (customer id starting 'office-'): any refund or change on an office order needs Tomás's approval in #office-orders before anything is executed. Do nothing on the order until the approval.decided webhook says approved. (said by tomas, answer 14) `params: {"customer_prefix": "office-", "channel": "#office-orders", "approver": "tomas", "gate": "before any refund or change"}`
@@ -844,6 +844,10 @@ Ask the approver to approve an amount for a subject (a ticket or an order id). T
  }
 }
 ```
+
+## Change orders applied
+
+- larkspur-change-1: Two changes from now: refunds for missing items over €20 need Aoife's approval in #accounts (no approval was needed below €300 before), and spoiled items with a photo are refunded to the card instead of credited. Thursday's packing cutoff moves to Tuesday 12:00.
 
 ## Still unknown (treat safely)
 

@@ -4,7 +4,7 @@ BRAND = "The Larkspur Pantry team"
 CURRENCY = "€"
 
 # Packing cutoffs (fallback when kitchen_get_cutoffs is unusable): delivery day -> "<cutoff day> HH:MM", Irish time.
-DEFAULT_CUTOFFS = {"tue": "sun 18:00", "thu": "tue 18:00", "sat": "thu 18:00"}
+DEFAULT_CUTOFFS = {"tue": "sun 18:00", "thu": "tue 12:00", "sat": "thu 18:00"}
 DEFAULT_TZ = "Europe/Dublin"
 
 # Approvals
@@ -13,6 +13,10 @@ OFFICE_CHANNEL = "#office-orders"
 APPROVAL_CHANNEL = "#refund-approvals"
 # Refunds/credits above this (minor units) need approval. Never answered by the client: low default.
 APPROVAL_THRESHOLD_CENTS = 1500
+
+# Missing-item refunds over this (minor units) need Aoife's approval in #accounts (change order larkspur-change-1)
+MISSING_APPROVAL_CENTS = 2000
+MISSING_APPROVAL_CHANNEL = "#accounts"
 
 # Escalation
 HANDOFF_CHANNEL = "#box-desk"

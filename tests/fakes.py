@@ -47,7 +47,7 @@ class World:
         self.keys = {}
         self.fail = {}            # tool -> list of exceptions to raise first
         self.approvals = 0
-        self.cutoffs = {"tue": "sun 18:00", "thu": "tue 18:00", "sat": "thu 18:00"}
+        self.cutoffs = {"tue": "sun 18:00", "thu": "tue 12:00", "sat": "thu 18:00"}
 
     def call(self, tool, args):
         self.calls.append((tool, dict(args)))

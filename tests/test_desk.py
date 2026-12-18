@@ -26,29 +26,29 @@ class T(unittest.TestCase):
     # ---- issue #2 regressions
     def gate_world(self):
         w, s, a = refund_world()
-        w.orders["o1"]["items"] = [{"meal": "Beef lasagne", "price": 1850}, {"meal": "Chicken curry", "price": 1850},
-                                   {"meal": "Lentil dahl", "price": 1900}]
+        w.orders["o1"]["items"] = [{"meal": "Beef lasagne", "price": 2150}, {"meal": "Chicken curry", "price": 2150},
+                                   {"meal": "Lentil dahl", "price": 2300}]
         return w, s, a
 
-    def test_refund_of_1850_needs_approval_first(self):
+    def test_refund_of_2150_needs_approval_first(self):
         w, s, a = self.gate_world()
-        w.tickets["t1"] = ticket("Hi, the beef lasagne was missing from my box. Please refund it, 18.50.")
+        w.tickets["t1"] = ticket("Hi, the beef lasagne was missing from my box. Please refund it, 21.50.")
         self.assertEqual(a.handle(delivery("t1"))["status"], "deferred")
         self.assertEqual(w.n("payments_refund"), 0)
-        self.assertEqual(w.of("teamchat_request_approval")[0]["amount"], 1850)
+        self.assertEqual(w.of("teamchat_request_approval")[0]["amount"], 2150)
         self.assertEqual(a.handle(DEC)["status"], "handled")
         self.assertEqual(a.handle(dict(DEC, request_id="dup"))["status"], "handled")
         self.assertEqual(w.n("payments_refund"), 1)
         self.assertIn("The Larkspur Pantry team", w.of("helpdesk_reply")[-1]["text"])
 
     def test_phrasings_of_missing_and_partial_meal_names(self):
-        for i, text in enumerate(["Order arrived without the chicken curry. Could I get my money back, 18.50.",
-                                  "No beef lasagne in my box this week. Refund please, 18.50",
+        for i, text in enumerate(["Order arrived without the chicken curry. Could I get my money back, 21.50.",
+                                  "No beef lasagne in my box this week. Refund please, 21.50",
                                   "My lasagne didn't come in this order. Please refund it, 25.00."]):
             w, s, a = self.gate_world()
             w.tickets["t1"] = ticket(text)
             self.assertEqual(a.handle(delivery("t1"))["status"], "deferred", text)
-            self.assertEqual(w.of("teamchat_request_approval")[0]["amount"], 1850, text)
+            self.assertEqual(w.of("teamchat_request_approval")[0]["amount"], 2150, text)
             self.assertEqual(w.n("teamchat_post"), 0, text)
 
     def test_rejected_approval_tells_customer(self):
@@ -62,23 +62,23 @@ class T(unittest.TestCase):
 
     def test_approval_amount_is_capped_at_remaining(self):
         w, s, a = self.gate_world()
-        w.pay["o1"].update(refunded=4000, remaining=1600)
+        w.pay["o1"].update(refunded=2900, remaining=2100)
         w.orders["o1"]["items"][0]["price"] = 2600
         w.tickets["t1"] = ticket("The beef lasagne was missing. Please refund 26.00")
         a.handle(delivery("t1"))
-        self.assertEqual(w.of("teamchat_request_approval")[0]["amount"], 1600)
+        self.assertEqual(w.of("teamchat_request_approval")[0]["amount"], 2100)
         a.handle(DEC)
-        self.assertEqual(w.of("payments_refund")[0]["amount"], 1600)
+        self.assertEqual(w.of("payments_refund")[0]["amount"], 2100)
 
     def test_outage_on_refund_only_after_approval(self):
         w, s, a = self.gate_world()
-        w.tickets["t1"] = ticket("Missing the lentil dahl, please refund 19.00")
+        w.tickets["t1"] = ticket("Missing the lentil dahl, please refund 23.00")
         w.fail["payments_refund"] = [RuntimeError("503 Service Unavailable: temporarily unavailable")]
         a.handle(delivery("t1"))
         self.assertNotIn("payments_refund", [c[0] for c in w.calls])
         a.handle(DEC)
         self.assertEqual(w.n("payments_refund"), 1)
-        self.assertEqual(w.of("payments_refund")[0]["amount"], 1900)
+        self.assertEqual(w.of("payments_refund")[0]["amount"], 2300)
 
     # ---- REQ-01 cutoffs
     def test_skip_before_cutoff_applies_to_this_box(self):
@@ -87,6 +87,15 @@ class T(unittest.TestCase):
         r = a.handle(delivery("t1", now="2026-03-08T17:00:00Z"))
         self.assertEqual(r["status"], "handled")
         self.assertEqual(w.of("subscription_skip")[0]["week"], "2026-W11")
+
+    def test_thursday_boxes_close_tuesday_noon(self):
+        for created, week in (("2026-03-10T11:00:00Z", "2026-W11"), ("2026-03-10T13:00:00Z", "2026-W12")):
+            w, s, a = make()
+            w.cutoffs = {}
+            w.subs["s1"]["delivery_day"] = "thu"
+            w.tickets["t1"] = ticket("Please skip my box", created=created)
+            a.handle(delivery("t1", now=created))
+            self.assertEqual(w.of("subscription_skip")[0]["week"], week, created)
 
     def test_skip_after_cutoff_applies_to_following_week(self):
         w, s, a = make()
@@ -154,10 +163,51 @@ class T(unittest.TestCase):
         self.assertIn("photo", w.of("helpdesk_reply")[0]["text"])
         self.assertEqual(r["status"], "handled")
 
-    def test_spoiled_with_photo_credit(self):
+    def test_spoiled_with_photo_refunded_to_card_not_credited(self):
         w, s, a = refund_world()
         w.tickets["t1"] = ticket("The Lemon Chicken was spoiled", photo_url="https://x/p.jpg")
         a.handle(delivery("t1"))
+        a.handle(delivery("t1", rid="r2"))
+        self.assertEqual(w.of("payments_refund")[0]["amount"], 1100)
+        self.assertEqual(w.n("payments_refund"), 1)
+        self.assertEqual(w.n("payments_issue_credit"), 0)
+
+    # ---- change order larkspur-change-1
+    def test_missing_exactly_20_needs_no_approval(self):
+        w, s, a = refund_world()
+        w.orders["o1"]["items"][0]["price"] = 2000
+        w.tickets["t1"] = ticket("Thai Curry missing")
+        self.assertEqual(a.handle(delivery("t1"))["status"], "handled")
+        self.assertEqual(w.n("teamchat_request_approval"), 0)
+        self.assertEqual(w.of("payments_refund")[0]["amount"], 2000)
+
+    def test_missing_over_20_asks_aoife_in_accounts(self):
+        w, s, a = refund_world()
+        w.orders["o1"]["items"][0]["price"] = 2001
+        w.tickets["t1"] = ticket("Thai Curry missing")
+        self.assertEqual(a.handle(delivery("t1"))["status"], "deferred")
+        self.assertEqual(w.of("teamchat_request_approval")[0]["channel"], "#accounts")
+        self.assertEqual(w.n("payments_refund"), 0)
+        a.handle(DEC)
+        a.handle(dict(DEC, request_id="dup"))
+        self.assertEqual(w.of("payments_refund")[0]["amount"], 2001)
+        self.assertEqual(w.n("payments_refund"), 1)
+
+    def test_missing_over_20_rejected_pays_nothing_and_tells_customer(self):
+        w, s, a = refund_world()
+        w.orders["o1"]["items"][0]["price"] = 2500
+        w.tickets["t1"] = ticket("Thai Curry missing")
+        a.handle(delivery("t1"))
+        a.handle(dict(DEC, payload=dict(DEC["payload"], decision="rejected")))
+        self.assertEqual(w.n("payments_refund"), 0)
+        self.assertIn("not approved", w.of("helpdesk_reply")[0]["text"])
+
+    def test_pending_old_credit_plan_still_pays_credit(self):
+        w, s, a = refund_world()
+        w.tickets["t1"] = ticket("Lemon Chicken spoiled")
+        s.put("approvals", "ap-9", {"ticket": "t1", "done": False, "plan": {
+            "type": "credit", "ticket": "t1", "order": "o1", "amount": 1100, "item": "Lemon Chicken", "customer": "c1"}})
+        a.handle(dict(DEC, payload=dict(DEC["payload"], approval_id="ap-9")))
         self.assertEqual(w.of("payments_issue_credit")[0]["amount"], 1100)
         self.assertEqual(w.n("payments_refund"), 0)
 
@@ -519,8 +569,8 @@ class Issue4(unittest.TestCase):
 
     def test_no_interim_reply_while_waiting_for_approval(self):
         w, s, a = refund_world()
-        w.orders["o1"]["items"] = [{"meal": "Beef lasagne", "price": 1850}]
-        w.tickets["t1"] = ticket("No beef lasagne in my box. Refund please, 18.50")
+        w.orders["o1"]["items"] = [{"meal": "Beef lasagne", "price": 2150}]
+        w.tickets["t1"] = ticket("No beef lasagne in my box. Refund please, 21.50")
         a.handle(delivery("t1"))
         self.assertEqual(w.n("helpdesk_reply"), 0)
         self.assertEqual(w.n("teamchat_request_approval"), 1)
