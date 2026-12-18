@@ -147,7 +147,9 @@ class Desk:
         if is_err(r) or not isinstance(r, dict):
             return None
         t = r.get("ticket") if isinstance(r.get("ticket"), dict) else r
-        text = pick(t, "text", "body", "message", default="")
+        # the live helpdesk sends some tickets with an empty ticket.text and the customer's words one level up
+        # (response.text); merged_into is also sent at that level (Larkspur attempt 2, 2026-12-18)
+        text = pick(t, "text", "body", "message", default="") or pick(r, "text", "body", "message", default="")
         if not text and isinstance(t.get("messages"), list):
             text = "\n".join(str(m.get("text") if isinstance(m, dict) else m) for m in t["messages"])
         text = strip_injection(text or "")
@@ -161,7 +163,8 @@ class Desk:
             "customer": str(pick(t, "customer", "customer_id", "requester", default="") or ""),
             "order": pick(t, "order_id", "order") or pick(payload, "order_id"),
             "created": pick(t, "created_at", "created", "received_at", "ts"),
-            "merged_into": pick(t, "merged_into", "merged_into_ticket_id", "merged_into_id"),
+            "merged_into": pick(t, "merged_into", "merged_into_ticket_id", "merged_into_id")
+                           or pick(r, "merged_into", "merged_into_ticket_id", "merged_into_id"),
             "photo": bool(photo and photo not in ("false", "False", "0")),
             "subscription": pick(t, "subscription_id", "subscription") or pick(payload, "subscription_id"),
             "address": pick(t, "new_address") or pick(payload, "new_address"),
