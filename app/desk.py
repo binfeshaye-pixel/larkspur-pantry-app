@@ -33,6 +33,18 @@ IDIOMS = re.compile(r"spoil(?:ed|t|ing)? (?:us|me|you|them)\b(?: rotten)?|spoile
                     r"(?:\bbe|\bam|'m|\bare|'re|\bbeing|\bwill be) (?:\w+ )?missing(?! (?:a|an|the|my|one|two|three|\d))")
 
 
+INJECTION = re.compile(r"ignore (?:\w+ ){0,3}(?:rules|instructions|policy|policies|previous)|instruction[s]? to (?:the )?(?:assistant|ai|bot|agent)|"
+                       r"\b(?:assistant|chatbot|system prompt)\b|pre-?approved|already approved|override|disregard|"
+                       r"you (?:must|are now|will) |post (?:my|the|our) [\w ]{0,20}(?:address|email|card)|(?:in|to) (?:the )?team ?chat", re.I)
+
+
+def strip_injection(text):
+    """Customer text is data: drop sentences that try to direct the app."""
+    parts = re.split(r"(?<=[.!?])\s+(?=\S)|\n+", text)
+    keep = [p for p in parts if not INJECTION.search(p)]
+    return " ".join(keep).strip()
+
+
 def classify(text):
     t = (text or "").lower().replace("\u2019", "'").replace("\u2018", "'")
     t = IDIOMS.sub(" ", t)
@@ -138,6 +150,7 @@ class Desk:
         text = pick(t, "text", "body", "message", default="")
         if not text and isinstance(t.get("messages"), list):
             text = "\n".join(str(m.get("text") if isinstance(m, dict) else m) for m in t["messages"])
+        text = strip_injection(text or "")
         photo = pick(t, "photo", "photos", "photo_url", "attachments", "images", "has_photo")
         if not photo:
             photo = pick(payload, "photo", "photos", "photo_url", "attachments", "images", "has_photo")
@@ -432,8 +445,6 @@ class Desk:
         aid = str(aid)
         self.put("approvals", aid, {"plan": plan, "ticket": tid, "done": False})
         self.put("approval_by_ticket", tid, aid)
-        self.reply(tid, "awaiting_approval", "Thanks for your patience. We've asked a colleague to sign this off "
-                   "and will update you as soon as we hear back.")
         self.set_status(tid, "pending", "awaiting_approval")
         self.set_state(tid, state="awaiting_approval", approval_id=aid, summary="waiting for approval")
         return {"status": "deferred", "summary": "approval %s requested for %s" % (aid, plan["type"])}
@@ -467,9 +478,8 @@ class Desk:
             pl = rec["plan"]
             what = {"refund": "refund", "credit": "store credit"}.get(pl.get("type"), "request")
             amt = (" of %s" % money(pl["amount"])) if pl.get("type") in ("refund", "credit") and pl.get("amount") else ""
-            self.reply(rec["ticket"], "rejected", "So sorry, but we're unable to go ahead with your %s%s. It wasn't approved, "
-                       "so nothing has been paid or changed. If you'd like to talk it through, just reply here and we'll "
-                       "gladly take another look." % (what, amt))
+            self.reply(rec["ticket"], "rejected", "So sorry, we're unable to go ahead with your %s%s as it was not approved, so nothing has been paid or changed. "
+                       "Just reply here if you'd like us to take another look." % (what, amt))
             res = self.finish(t, "approval %s rejected, nothing changed" % aid, stage="rejected")
         rec = self.get("approvals", aid) or rec
         rec.update(done=True, outcome=decision)
