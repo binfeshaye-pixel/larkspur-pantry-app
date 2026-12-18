@@ -49,3 +49,13 @@ def box_for(received_local, delivery_day, cutoffs):
 
 def label(d):
     return week_label(d)
+
+
+def cutoff_for(delivery_date, cutoffs):
+    """The (naive Irish local) moment the box for a given delivery date closes; None if that weekday has no cutoff."""
+    day = DAYS[delivery_date.weekday()]
+    if day not in cutoffs:
+        return None
+    cday, h, m = cutoffs[day]
+    d = delivery_date - timedelta(days=(delivery_date.weekday() - cday) % 7)
+    return datetime(d.year, d.month, d.day, h, m)

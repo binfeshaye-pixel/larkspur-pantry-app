@@ -16,18 +16,26 @@ KEYWORDS = [
                  r"(?:arrived|came|delivered|got|received) (?:\w+ ){0,3}without|without (?:the |my |any )?\w+|"
                  r"\bno (?:\w+ ){1,5}(?:in|with) (?:the |my |this |our )?(?:box|delivery|order|bag)|"
                  r"(?:isn'?t|wasn'?t|aren'?t|weren'?t) (?:in|there|included)|not (?:come|included|delivered|there)|"
-                 r"(?:didn'?t|did not|haven'?t|have not) (?:\w+ ){0,2}(?:receive|received)|absent|short of"),
+                 r"(?:didn'?t|did not|haven'?t|have not) (?:\w+ ){0,2}(?:receive|received)|absent|short of|"
+                 r"\w+ short\b(?! notice| term| time)"),
     ("pause", r"\bpause|\bon hold\b|hold (?:my|the) (?:box|subscription|deliver)"),
     ("skip", r"\bskip"),
     ("cancel", r"cancel|unsubscribe|stop (?:my|the) (?:box|subscription|deliver)"),
-    ("address", r"address|moving (?:house|to)|\bmove to\b|deliver(?:ed)? to"),
+    ("address", r"address|moving (?:house|to)|\bmove to\b|deliver(?:ed)? to|\bwe'?ve moved\b|\bi'?ve moved\b|\bmoved (?:house|office|flat|home)|relocat|"
+                r"(?:deliver|send|ship|redirect)\w*\b[^.!?\n]{0,80}\bto\b[^.!?\n]*\d"),
     ("swap", r"\bswap|substitut|switch (?:my|the|a|out)|replace (?:my|the|a)|change (?:my|the|a) meal"),
 ]
 NEG = re.compile(r"(?:don'?t|do not|not|never|no need to|without)\s+(?:want to |need to |to )?$", re.I)
 
 
+IDIOMS = re.compile(r"spoil(?:ed|t|ing)? (?:us|me|you|them)\b(?: rotten)?|spoiled rotten|rotten (?:luck|weather)|"
+                    r"\bmissing (?:from home|out on|the (?:next|upcoming))|"
+                    r"(?:\bbe|\bam|'m|\bare|'re|\bbeing|\bwill be) (?:\w+ )?missing(?! (?:a|an|the|my|one|two|three|\d))")
+
+
 def classify(text):
     t = (text or "").lower().replace("\u2019", "'").replace("\u2018", "'")
+    t = IDIOMS.sub(" ", t)
     found = []
     for name, pat in KEYWORDS:
         for m in re.finditer(pat, t):
@@ -150,10 +158,10 @@ class Desk:
     @staticmethod
     def _ids(r):
         if isinstance(r, dict):
-            r = pick(r, "tickets", "ticket_ids", "ids", "results", default=[])
+            r = pick(r, "tickets", "ticket_ids", "order_ids", "orders", "ids", "results", default=[])
         out = []
         for x in as_list(r) if not isinstance(r, list) else r:
-            x = pick(x, "ticket_id", "id") if isinstance(x, dict) else x
+            x = pick(x, "ticket_id", "order_id", "id") if isinstance(x, dict) else x
             if x:
                 out.append(str(x))
         return out
@@ -415,7 +423,7 @@ class Desk:
         tid = t["id"]
         channel = config.OFFICE_CHANNEL if office else config.APPROVAL_CHANNEL
         r = self.call("teamchat_request_approval", {
-            "channel": channel, "subject": tid, "amount": int(plan.get("amount") or 0),
+            "channel": channel, "subject": (str(plan.get("order") or tid) if office else tid), "amount": int(plan.get("amount") or 0),
             "reason": "%s on order %s (ticket %s)" % (plan["type"], plan.get("order") or "-", tid),
             "idempotency_key": "approval:%s:%s" % (tid, plan["type"])})
         aid = pick(r, "approval_id", "id") or pick(pick(r, "approval", default={}), "id")
@@ -456,8 +464,12 @@ class Desk:
         if decision == "approved":
             res = self.execute(t, rec["plan"], from_approval=True)
         else:
-            self.reply(rec["ticket"], "rejected", "Thanks for your patience. After review we're not able to go ahead "
-                       "with this one. If you'd like to talk it through, just reply here.")
+            pl = rec["plan"]
+            what = {"refund": "refund", "credit": "store credit"}.get(pl.get("type"), "request")
+            amt = (" of %s" % money(pl["amount"])) if pl.get("type") in ("refund", "credit") and pl.get("amount") else ""
+            self.reply(rec["ticket"], "rejected", "So sorry, but we're unable to go ahead with your %s%s. It wasn't approved, "
+                       "so nothing has been paid or changed. If you'd like to talk it through, just reply here and we'll "
+                       "gladly take another look." % (what, amt))
             res = self.finish(t, "approval %s rejected, nothing changed" % aid, stage="rejected")
         rec = self.get("approvals", aid) or rec
         rec.update(done=True, outcome=decision)
@@ -542,7 +554,7 @@ class Desk:
         elif intent == "swap":
             return self.swap(t, sub, base)
         else:
-            return self.address(t, order, base)
+            return self.address(t, order, base, recv, dated=not (sub or order or {}).get("delivery_day"))
         return self.gate_or_run(t, plan)
 
     def kitchen_cutoffs(self):
@@ -635,21 +647,88 @@ class Desk:
                                                "will apply to the following week's box (%s). The team will set it up." % base["week"])
         return self.gate_or_run(t, dict(base, type="swap", meal=meal))
 
-    def address(self, t, order, base):
+    ADDR_CUES = re.compile(r"(?:deliver|send|ship|post|redirect|bring)\w*\b[^.!?\n]*?\bto\s+(?!me\b|us\b|my\b|our\b|the\b(?! \w+ ?,))(.+)", re.I)
+    FROM_NOW_ON = re.compile(r"from now on|going forward|from here on|all (?:my )?(?:future|upcoming|next)|every (?:week|box|delivery)|"
+                             r"permanent|in (?:the )?future|for good", re.I)
+
+    @staticmethod
+    def clean_address(a):
+        a = re.sub(r"(?i)[\s,]*\b(?:instead|please|thanks|thank you|from now on|from next week|going forward|asap)\b[\s.!,]*$", "", a.strip())
+        a = re.sub(r"(?i)[\s,]*\b(?:instead|please|thanks|thank you)\b[\s.!,]*$", "", a)
+        return a.strip().strip(".!").strip()
+
+    def extract_address(self, text):
+        for line in str(text).splitlines():
+            if ":" in line:
+                tail = line.rsplit(":", 1)[1]
+                tail = self.clean_address(tail)
+                if len(tail) >= 8 and re.search(r"\d", tail):
+                    return tail
+        m = self.ADDR_CUES.search(text)
+        if m:
+            c = self.clean_address(m.group(1).splitlines()[0])
+            if len(c) >= 8 and re.search(r"\d", c):
+                return c
+        m = re.search(r"(?:new address|my address|address|moving to|move to|deliver(?:ed)? to)\s*(?:is|to|:|-)?\s*[:\-]?\s*(.+)", text, re.I)
+        if m:
+            c = self.clean_address(m.group(1).strip().splitlines()[0])
+            c = re.sub(r"(?i)^(?:from now on|going forward)[\s,:]*(?:please)?[\s,:]*", "", c)
+            if len(c) >= 8 and re.search(r"\d", c):
+                return c
+        return None
+
+    def order_date(self, order):
+        return self.local_date(pick(order or {}, "delivered_at", "delivered"), (order or {}).get("tz") or config.DEFAULT_TZ)
+
+    def address(self, t, order, base, recv=None, dated=True):
         tid = t["id"]
         if not order:
             return self.ask(t, "ask_order", "Happy to update your address. Could you tell us your order number?", "asked customer for the order id")
-        addr = t["address"]
-        if not addr:
-            m = re.search(r"(?:new address|my address|address|moving to|move to|deliver(?:ed)? to)\s*(?:is|to|:|-)?\s*[:\-]?\s*(.+)",
-                          t["text"], re.I)
-            addr = m.group(1).strip().splitlines()[0].strip() if m else None
+        addr = t["address"] or self.extract_address(t["text"])
         if not addr or len(addr) < 8 or not re.search(r"\d", addr):
             return self.ask(t, "ask_address", "Happy to update your address. Could you send the full new address, including the house number and postcode?",
                             "asked customer for the full address")
-        status = str(order.get("status") or "").lower().replace("-", "_")
-        packed = status in config.PACKED_STATUSES or bool(order.get("packed"))
-        plan = dict(base, type="address", address=str(addr), packed=packed)
+        cuts = cut.normalise(self.kitchen_cutoffs())
+        recv_local = to_local(recv, config.DEFAULT_TZ) if recv else None
+
+        def closed(o):
+            """True when this order's box is already packed / past its cutoff / delivered."""
+            status = str(o.get("status") or "").lower().replace("-", "_")
+            if status in config.PACKED_STATUSES or o.get("packed"):
+                return True
+            d = self.order_date(o)
+            if d is None or recv_local is None:
+                return bool(base.get("late"))
+            cd = cut.cutoff_for(d, cuts)
+            return cd is not None and recv_local > cd
+
+        oid = base["order"]
+        d0 = self.order_date(order)
+        late = closed(order) if dated else bool(base.get("late"))
+        eligible = [(d0 or date.today(), oid, order)] if not late else []
+        if dated and d0 and (t["customer"] or order.get("customer")):
+            cust = str(order.get("customer") or t["customer"])
+            for i in self._ids(self.call("orders_search", {"customer": cust})):
+                if i == oid:
+                    continue
+                o2 = self.call("orders_get", {"order_id": i})
+                if is_err(o2) or not isinstance(o2, dict) or str(o2.get("customer") or cust) != cust:
+                    continue
+                d2 = self.order_date(o2)
+                if d2 and d2 > d0 and not closed(o2):
+                    eligible.append((d2, i, o2))
+        eligible.sort(key=lambda x: (x[0], x[1]))
+        if not eligible:
+            targets = []
+        elif self.FROM_NOW_ON.search(t["text"]):
+            targets = [e[1] for e in eligible]
+        else:
+            targets = [eligible[0][1]]
+        nxt = next((e[0] for e in eligible if e[1] in targets), None) if dated else None
+        if dated and nxt is None and d0:
+            nxt = d0 + timedelta(days=7)
+        plan = dict(base, type="address", address=str(addr), packed=late, late=late, orders=targets,
+                    week=week_label(nxt) if nxt else base["week"], target=nxt.isoformat() if nxt else base["target"])
         return self.gate_or_run(t, plan)
 
     # ------------------------------------------------------------ execute (once, idempotent keys)
@@ -693,17 +772,25 @@ class Desk:
                                                 "idempotency_key": "swap:%s:%s:%s" % (plan["sub"], slug(plan["meal"]), plan["week"])})
             body = "All done: we've swapped in %s for your next box." % plan["meal"]
         elif typ == "address":
-            if plan.get("late") or plan.get("packed"):
+            targets = plan.get("orders") if "orders" in plan else ([] if (late or plan.get("packed")) else [plan["order"]])
+            if not targets:
                 self.post("address-next:%s" % plan["order"], "Address change for order %s (ticket %s) applies to the following "
                           "week's box only; current order left untouched." % (plan["order"], tid))
                 self.reply(tid, "address_next", "Thanks for letting us know. Your current box is past the cutoff or already packed, so "
                            "we can't change it. Your new address will apply from the following week's box (%s)." % plan["week"])
                 self.record_change(plan)
                 return self.finish(t, "address change applies to the following week only", stage="address_next")
-            r = self.call("orders_update_address", {"order_id": plan["order"], "address": plan["address"],
-                                                    "idempotency_key": "address:%s:%s" % (
-                                                        plan["order"], hashlib.sha1(plan["address"].encode()).hexdigest()[:10])})
+            r = None
+            for o in targets:
+                r = self.call("orders_update_address", {"order_id": o, "address": plan["address"],
+                                                        "idempotency_key": "address:%s:%s" % (
+                                                            o, hashlib.sha1(plan["address"].encode()).hexdigest()[:10])})
+                if is_err(r):
+                    break
             body = "All done: your delivery address is updated."
+            if late or plan.get("packed"):
+                body = ("Thanks for letting us know. Your current box is past the cutoff or already packed, so it will go to the old "
+                        "address. Your new address is set from the following week's box (%s)." % plan["week"])
         else:
             return self.hand_off(t, "unknown action", order=plan.get("order"))
         if is_err(r):

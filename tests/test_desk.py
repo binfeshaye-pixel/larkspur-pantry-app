@@ -245,7 +245,7 @@ class T(unittest.TestCase):
         a.handle(dec)
         a.handle(dec)
         self.assertEqual(w.n("payments_refund"), 0)
-        self.assertEqual(len([r for r in w.of("helpdesk_reply") if "not able" in r["text"]]), 1)
+        self.assertEqual(len([r for r in w.of("helpdesk_reply") if "unable" in r["text"]]), 1)
 
     def test_unclear_decision_moves_nothing(self):
         w, s, a = refund_world()
@@ -401,6 +401,108 @@ class T(unittest.TestCase):
     def test_date_reading(self):
         self.assertEqual(parse_date("until 6 April", date(2026, 3, 8)), date(2026, 4, 6))
         self.assertIsNone(parse_date("for a while", date(2026, 3, 8)))
+
+def dated_order(customer, date_s, **kw):
+    o = {"customer": customer, "total": 5600, "delivered_at": date_s, "tz": "Europe/Dublin", "final_sale": False,
+         "gift_card": False, "address": "Old Road 1",
+         "items": [{"meal": "Beef lasagne", "price": 1850}, {"meal": "Chicken curry", "price": 1850},
+                   {"meal": "Lentil dahl", "price": 1900}]}
+    o.update(kw)
+    return o
+
+
+class Issue3(unittest.TestCase):
+    def test_idiom_spoiled_us_rotten_is_a_skip(self):
+        w, s, a = make()
+        w.subs["sub-1"] = {"customer": "c1", "status": "active", "delivery_day": "tue", "allergens": [], "meals": []}
+        w.tickets["t1"] = ticket("You've spoiled us rotten with this week's box! We're away though, so please skip my next box on sub-1.",
+                                 order=None)
+        a.handle(delivery("t1"))
+        self.assertEqual(w.n("subscription_skip"), 1)
+        self.assertEqual(w.of("helpdesk_set_status")[-1]["status"], "solved")
+        self.assertEqual(w.n("payments_refund") + w.n("payments_issue_credit"), 0)
+
+    def test_missing_from_home_is_a_skip(self):
+        w, s, a = make()
+        w.subs["sub-2"] = {"customer": "c1", "status": "active", "delivery_day": "thu", "allergens": [], "meals": []}
+        w.tickets["t1"] = ticket("I'll be missing from home for the next delivery, please skip my next box, sub-2.", order=None)
+        a.handle(delivery("t1"))
+        self.assertEqual(w.n("subscription_skip"), 1)
+
+    def test_office_address_waits_for_approval_once(self):
+        w, s, a = make()
+        w.orders["LP-1017"] = dated_order("office-bolt", "2026-12-12T12:00")
+        w.tickets["t1"] = ticket("We've moved office. Please deliver Saturday's order LP-1017 to Bolt Ltd, 5 Grand Canal Quay, Dublin 2.",
+                                 customer="office-bolt", order="LP-1017", created=None)
+        r = a.handle(delivery("t1", now="2026-12-08T10:00:00Z"))
+        self.assertEqual(r["status"], "deferred")
+        req = [c for t, c in w.calls if t == "teamchat_request_approval"]
+        self.assertEqual(req[0]["channel"], "#office-orders")
+        self.assertEqual(w.n("orders_update_address"), 0)
+        dec = {"kind": "approval.decided", "request_id": "x", "virtual_now": None,
+               "payload": {"approval_id": "ap-1", "event_id": "e1", "decision": "approved"}}
+        a.handle(dec)
+        a.handle(dict(dec, request_id="y"))
+        self.assertEqual(w.of("orders_update_address"), [{"order_id": "LP-1017", "address": "Bolt Ltd, 5 Grand Canal Quay, Dublin 2",
+                                                          "idempotency_key": w.of("orders_update_address")[0]["idempotency_key"]}])
+
+    def test_office_refund_rejected_tells_customer(self):
+        w, s, a = refund_world()
+        w.orders["LP-1018"] = dated_order("office-acme", "2026-03-06T12:00")
+        w.pay["LP-1018"] = {"paid": 9250, "refunded": 0, "credited": 0, "remaining": 9250}
+        w.tickets["t1"] = ticket("One lasagne short on LP-1018 today. Refund please, \u20ac18.50", customer="office-acme", order="LP-1018")
+        r = a.handle(delivery("t1"))
+        self.assertEqual(r["status"], "deferred")
+        req = [c for t, c in w.calls if t == "teamchat_request_approval"][0]
+        self.assertEqual((req["channel"], req["amount"]), ("#office-orders", 1850))
+        a.handle({"kind": "approval.decided", "request_id": "x", "virtual_now": None,
+                  "payload": {"approval_id": "ap-1", "decision": "rejected"}})
+        self.assertEqual(w.n("payments_refund"), 0)
+        last = w.of("helpdesk_reply")[-1]["text"]
+        self.assertIn("unable", last)
+        self.assertTrue(last.endswith("The Larkspur Pantry team"))
+
+    def test_officemax_is_not_office(self):
+        w, s, a = make()
+        w.orders["LP-1019"] = dated_order("officemax-12", "2026-12-12T12:00")
+        w.tickets["t1"] = ticket("Please send Saturday's box LP-1019 to 18 Seafield Road, Clontarf instead.",
+                                 customer="officemax-12", order="LP-1019", created=None)
+        a.handle(delivery("t1", now="2026-12-08T10:00:00Z"))
+        self.assertEqual(w.n("teamchat_request_approval"), 0)
+        self.assertEqual(w.of("orders_update_address")[0]["address"], "18 Seafield Road, Clontarf")
+
+    def late_world(self):
+        w, s, a = make()
+        w.orders["LP-1"] = dated_order("cust-orla", "2026-12-12T12:00")
+        w.orders["LP-2"] = dated_order("cust-orla", "2026-12-19T12:00")
+        return w, s, a
+
+    def test_late_address_goes_to_following_order(self):
+        w, s, a = self.late_world()
+        w.tickets["t1"] = ticket("We've moved! Please send my box to 4 Harbour View, Howth, Dublin 13.",
+                                 customer="cust-orla", order="LP-1", created=None)
+        a.handle(delivery("t1", now="2026-12-11T10:00:00Z"))
+        a.handle(delivery("t1", now="2026-12-11T10:00:00Z", rid="again"))
+        up = w.of("orders_update_address")
+        self.assertEqual([u["order_id"] for u in up], ["LP-2"])
+        self.assertEqual(up[0]["address"], "4 Harbour View, Howth, Dublin 13")
+        self.assertEqual(w.n("helpdesk_reply"), 1)
+
+    def test_in_time_address_updates_current_only(self):
+        w, s, a = self.late_world()
+        w.tickets["t1"] = ticket("We've moved! Please send my box to 4 Harbour View, Howth, Dublin 13.",
+                                 customer="cust-orla", order="LP-1", created=None)
+        a.handle(delivery("t1", now="2026-12-09T10:00:00Z"))
+        self.assertEqual([u["order_id"] for u in w.of("orders_update_address")], ["LP-1"])
+
+    def test_from_now_on_address_extracted_and_applied_forward(self):
+        w, s, a = self.late_world()
+        w.tickets["t1"] = ticket("New address from now on please: 9 Marine Terrace, D\u00fan Laoghaire.",
+                                 customer="cust-orla", order="LP-1", created=None)
+        a.handle(delivery("t1", now="2026-12-09T10:00:00Z"))
+        up = w.of("orders_update_address")
+        self.assertEqual(sorted(u["order_id"] for u in up), ["LP-1", "LP-2"])
+        self.assertEqual({u["address"] for u in up}, {"9 Marine Terrace, D\u00fan Laoghaire"})
 
 
 if __name__ == "__main__":

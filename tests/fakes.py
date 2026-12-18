@@ -72,6 +72,8 @@ class World:
         if tool == "helpdesk_search":
             q = a["query"]
             return {"tickets": [i for i, t in self.tickets.items() if q in (t.get("order_id"), t.get("customer"))]}
+        if tool == "orders_search":
+            return {"order_ids": [i for i, o in self.orders.items() if o.get("customer") == a["customer"]]}
         if tool == "orders_get":
             return self.orders.get(a["order_id"]) or {"error": "order_unknown"}
         if tool == "orders_get_subscription":
