@@ -12,7 +12,7 @@ OFFICE_PREFIX = "office-"
 OFFICE_CHANNEL = "#office-orders"
 APPROVAL_CHANNEL = "#refund-approvals"
 # Refunds/credits above this (minor units) need approval. Never answered by the client: low default.
-APPROVAL_THRESHOLD_CENTS = 2000
+APPROVAL_THRESHOLD_CENTS = 1500
 
 # Escalation
 HANDOFF_CHANNEL = "#box-desk"

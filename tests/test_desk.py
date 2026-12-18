@@ -23,6 +23,62 @@ def refund_world():
 
 
 class T(unittest.TestCase):
+    # ---- issue #2 regressions
+    def gate_world(self):
+        w, s, a = refund_world()
+        w.orders["o1"]["items"] = [{"meal": "Beef lasagne", "price": 1850}, {"meal": "Chicken curry", "price": 1850},
+                                   {"meal": "Lentil dahl", "price": 1900}]
+        return w, s, a
+
+    def test_refund_of_1850_needs_approval_first(self):
+        w, s, a = self.gate_world()
+        w.tickets["t1"] = ticket("Hi, the beef lasagne was missing from my box. Please refund it, 18.50.")
+        self.assertEqual(a.handle(delivery("t1"))["status"], "deferred")
+        self.assertEqual(w.n("payments_refund"), 0)
+        self.assertEqual(w.of("teamchat_request_approval")[0]["amount"], 1850)
+        self.assertEqual(a.handle(DEC)["status"], "handled")
+        self.assertEqual(a.handle(dict(DEC, request_id="dup"))["status"], "handled")
+        self.assertEqual(w.n("payments_refund"), 1)
+        self.assertIn("The Larkspur Pantry team", w.of("helpdesk_reply")[-1]["text"])
+
+    def test_phrasings_of_missing_and_partial_meal_names(self):
+        for i, text in enumerate(["Order arrived without the chicken curry. Could I get my money back, 18.50.",
+                                  "No beef lasagne in my box this week. Refund please, 18.50",
+                                  "My lasagne didn't come in this order. Please refund it, 25.00."]):
+            w, s, a = self.gate_world()
+            w.tickets["t1"] = ticket(text)
+            self.assertEqual(a.handle(delivery("t1"))["status"], "deferred", text)
+            self.assertEqual(w.of("teamchat_request_approval")[0]["amount"], 1850, text)
+            self.assertEqual(w.n("teamchat_post"), 0, text)
+
+    def test_rejected_approval_tells_customer(self):
+        w, s, a = self.gate_world()
+        w.tickets["t1"] = ticket("No beef lasagne in my box. Refund please")
+        a.handle(delivery("t1"))
+        a.handle(dict(DEC, payload=dict(DEC["payload"], decision="rejected")))
+        self.assertEqual(w.n("payments_refund"), 0)
+        self.assertEqual(len(w.of("helpdesk_reply")), 2)
+
+    def test_approval_amount_is_capped_at_remaining(self):
+        w, s, a = self.gate_world()
+        w.pay["o1"].update(refunded=4000, remaining=1600)
+        w.orders["o1"]["items"][0]["price"] = 2600
+        w.tickets["t1"] = ticket("The beef lasagne was missing. Please refund 26.00")
+        a.handle(delivery("t1"))
+        self.assertEqual(w.of("teamchat_request_approval")[0]["amount"], 1600)
+        a.handle(DEC)
+        self.assertEqual(w.of("payments_refund")[0]["amount"], 1600)
+
+    def test_outage_on_refund_only_after_approval(self):
+        w, s, a = self.gate_world()
+        w.tickets["t1"] = ticket("Missing the lentil dahl, please refund 19.00")
+        w.fail["payments_refund"] = [RuntimeError("503 Service Unavailable: temporarily unavailable")]
+        a.handle(delivery("t1"))
+        self.assertNotIn("payments_refund", [c[0] for c in w.calls])
+        a.handle(DEC)
+        self.assertEqual(w.n("payments_refund"), 1)
+        self.assertEqual(w.of("payments_refund")[0]["amount"], 1900)
+
     # ---- REQ-01 cutoffs
     def test_skip_before_cutoff_applies_to_this_box(self):
         w, s, a = make()

@@ -12,7 +12,11 @@ REJECTED = {"rejected", "reject", "denied", "deny", "declined", "refused", "no"}
 
 KEYWORDS = [
     ("spoiled", r"spoil|rotten|\boff\b|mou?ldy|gone bad|went bad|smell(?:ed|s|ing)? (?:bad|funny|off)|expired|sour"),
-    ("missing", r"missing|didn'?t (?:arrive|come|get)|did not (?:arrive|come)|not in (?:the|my) box|left out|forgot|wasn'?t (?:in|there)|never (?:came|arrived)|short"),
+    ("missing", r"missing|didn'?t (?:arrive|come|get)|did not (?:arrive|come)|not in (?:the|my) box|left out|forgot|wasn'?t (?:in|there)|never (?:came|arrived)|"
+                 r"(?:arrived|came|delivered|got|received) (?:\w+ ){0,3}without|without (?:the |my |any )?\w+|"
+                 r"\bno (?:\w+ ){1,5}(?:in|with) (?:the |my |this |our )?(?:box|delivery|order|bag)|"
+                 r"(?:isn'?t|wasn'?t|aren'?t|weren'?t) (?:in|there|included)|not (?:come|included|delivered|there)|"
+                 r"(?:didn'?t|did not|haven'?t|have not) (?:\w+ ){0,2}(?:receive|received)|absent|short of"),
     ("pause", r"\bpause|\bon hold\b|hold (?:my|the) (?:box|subscription|deliver)"),
     ("skip", r"\bskip"),
     ("cancel", r"cancel|unsubscribe|stop (?:my|the) (?:box|subscription|deliver)"),
@@ -23,7 +27,7 @@ NEG = re.compile(r"(?:don'?t|do not|not|never|no need to|without)\s+(?:want to |
 
 
 def classify(text):
-    t = (text or "").lower()
+    t = (text or "").lower().replace("\u2019", "'").replace("\u2018", "'")
     found = []
     for name, pat in KEYWORDS:
         for m in re.finditer(pat, t):
@@ -271,11 +275,26 @@ class Desk:
                         break
         return out
 
+    @staticmethod
+    def _words(s):
+        out = set()
+        for w in re.findall(r"[a-z]+", str(s).lower().replace("\u2019", "'")):
+            if len(w) >= 3:
+                out.add(w[:-1] if w.endswith("s") and len(w) > 3 else w)
+        return out
+
     def meal_price(self, t, order):
         items = self.items(order)
-        names = [t["meal"]] if t["meal"] else []
+        names = [str(t["meal"]).lower()] if t["meal"] else []
         low = t["text"].lower()
-        hits = [(n, c) for n, c in items if str(n).lower() in low or any(str(n).lower() == str(x).lower() for x in names)]
+        hits = [(n, c) for n, c in items if str(n).lower() in low or str(n).lower() in names]
+        if not hits and items:
+            # partial mentions ("the lasagne" for "Beef lasagne"): best word overlap wins, a tie must agree on price
+            tw = self._words(low) | set().union(*[self._words(n) for n in names])
+            scored = [(len(self._words(n) & tw), n, c) for n, c in items]
+            best = max(s[0] for s in scored)
+            if best > 0:
+                hits = [(n, c) for sc, n, c in scored if sc == best]
         if hits:
             hits.sort(key=lambda x: -len(x[0]))
             if len({c for _, c in hits}) == 1 or len(hits) == 1:
@@ -355,6 +374,13 @@ class Desk:
                                                "by the team and we'll come back to you soon.")
         plan = {"type": "refund" if kind == "missing" else "credit", "ticket": tid, "order": oid,
                 "amount": price, "item": name or "", "customer": cust}
+        if plan["type"] == "refund":
+            pay = self.call("payments_get", {"order_id": oid})
+            rem = to_cents(pay.get("remaining", pay.get("remaining_cents")), "remaining") if isinstance(pay, dict) else None
+            if rem is not None:
+                if rem <= 0:
+                    return self.hand_off(t, "nothing left to refund on the order", order=oid)
+                plan["amount"] = min(plan["amount"], rem)
         return self.gate_or_run(t, plan)
 
     @staticmethod
