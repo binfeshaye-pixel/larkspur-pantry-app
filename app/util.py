@@ -193,13 +193,21 @@ def cutoff_dt(delivery_date, spec, tz):
     raise ValueError(spec)
 
 
+def cutoffs_at(now, tz=None):
+    """The cutoff table in force at `now`: the change order moved Thursday's cutoff from its effective date."""
+    tz = tz or get_tz()
+    if now.astimezone(tz).date().isoformat() < config.CHANGE_DATE:
+        return config.CUTOFFS_BEFORE_CHANGE
+    return config.CUTOFFS
+
+
 def box_timing(now, day, tz=None):
     """For delivery day 'tue'/'thu'/'sat': the next box's date, whether its cutoff has passed, the date a change applies to."""
     tz = tz or get_tz()
     local = now.astimezone(tz)
     today = local.date()
     nxt = today + timedelta(days=(WEEKDAYS.index(day) - today.weekday()) % 7)
-    cut = cutoff_dt(nxt, config.CUTOFFS[day], tz)
+    cut = cutoff_dt(nxt, cutoffs_at(now, tz)[day], tz)
     late = local >= cut      # the box closes AT the cutoff time
     target = nxt + timedelta(days=7) if late else nxt
     return {"next_box": nxt, "late": late, "target": target, "cutoff": cut}
@@ -216,6 +224,6 @@ def box_timing_for(now, day, week_date, tz=None):
     local = now.astimezone(tz)
     monday = week_date - timedelta(days=week_date.weekday())
     box = monday + timedelta(days=WEEKDAYS.index(day))
-    cut = cutoff_dt(box, config.CUTOFFS[day], tz)
+    cut = cutoff_dt(box, cutoffs_at(now, tz)[day], tz)
     late = local >= cut
     return {"next_box": box, "late": late, "target": box + timedelta(days=7) if late else box, "cutoff": cut}

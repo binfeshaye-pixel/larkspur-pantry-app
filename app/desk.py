@@ -213,9 +213,12 @@ class Desk:
             return self.ask(st, "ask_photo", "We're so sorry about that! Could you send us a photo of the item so we can sort it out?", "photo needed")
         # amount: meal prices from the records; the customer's own figure only when no meal is named
         amount = None
-        if st["sub_id"]:
+        items = fld(resp, "order", "items", "meals", "lines")
+        meals = [m for m in items if isinstance(m, dict)] if isinstance(items, list) else []
+        if not any(meal_name(m).lower() in text.lower() for m in meals if meal_name(m)) and st["sub_id"]:
             ok, sresp, _ = self.call("orders_get_subscription", {"subscription_id": str(st["sub_id"])})
             meals = fld(sresp, "subscription", "meals") if ok else None
+        if meals:
             hits = []
             for m in meals or []:
                 n = meal_name(m).lower()
@@ -276,7 +279,9 @@ class Desk:
             if st.get("sub_id"):
                 ok, sresp, _ = self.call("orders_get_subscription", {"subscription_id": str(st["sub_id"])})
                 day = day_key(fld(sresp, "subscription", "delivery_day", "day")) or day if ok else day
-            return self.timed(st, kind, day, now, {"kind": "address", "order_id": str(st["order_id"]), "address": addr})
+            return self.timed(st, kind, day, now, {"kind": "address", "order_id": str(st["order_id"]), "address": addr,
+                                                   "order_date": str(fld(oresp, "order", "delivery_date") or "")[:10],
+                                                   "customer": st["customer"]})
         if not st.get("sub_id") and st.get("order_id"):
             ok, oresp, _ = self.call("orders_get", {"order_id": str(st["order_id"])})
             if ok:
@@ -356,7 +361,22 @@ class Desk:
                 plan["until"] = week_label(date.fromisoformat(plan["until_date"]))
             else:
                 plan["until"] = week_label(target + timedelta(days=7 * plan["weeks"]))
-        if t["late"] and plan["kind"] in ("swap", "address"):
+        if plan["kind"] == "address" and plan.get("order_date") and plan["order_date"] != target.isoformat():
+            # the ticket names a box that is not the one this change applies to: find the order of the target box
+            ok, sr, _ = self.call("orders_search", {"customer": plan["customer"]})
+            ids = (sr.get("order_ids") or sr.get("orders") or sr.get("items") or []) if ok else []
+            found = None
+            for i in [first({"i": x}, "i") for x in ids][:8]:
+                if str(i) == plan["order_id"]:
+                    continue
+                ok, orr, _ = self.call("orders_get", {"order_id": str(i)})
+                if ok and str(fld(orr, "order", "delivery_date") or "")[:10] == target.isoformat():
+                    found = str(i)
+                    break
+            if not found:
+                return self.handoff(st, "no order found for the %s box of %s" % (day, target.isoformat()))
+            plan["order_id"] = found
+        if t["late"] and plan["kind"] == "swap":
             # no tool can aim these at the following week's box: a person applies them from that week
             plan["kind"] = "late_" + plan["kind"]
             return self.handoff(st, "late %s after the %s cutoff, applies to the following week's box" % (kind, day),
@@ -478,7 +498,7 @@ class Desk:
         else:
             tool, args, key = "orders_update_address", {"order_id": plan["order_id"], "address": plan["address"]}, "address:%s:%s" % (plan["order_id"], short(plan["address"]))
             msg = "All done: your delivery address has been updated."
-        if plan.get("late") and k in ("skip", "pause"):
+        if plan.get("late") and k in ("skip", "pause", "address"):
             msg += " As this week's box is already being packed, the change starts with the following week's box."
         if not st["steps"].get("do"):
             ok, _, err = self.call(tool, dict(args, idempotency_key=key))

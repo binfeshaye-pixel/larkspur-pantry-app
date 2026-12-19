@@ -4,7 +4,10 @@ TZ = "Europe/Dublin"
 # REQ-01 / REQ-02: Declan's cutoffs win over the stale 48-hour policy page and over kitchen_get_cutoffs.
 # Change order larkspur-change-1: Thursday boxes now close Tuesday 12:00 (was Tuesday 18:00).
 CUTOFFS = {"tue": "sun 18:00", "thu": "tue 12:00", "sat": "thu 18:00"}
-CHANGE_AT = "2026-03-10T13:00:00+00:00"   # virtual time the change order took effect
+# Before CHANGE_DATE (local date) Thursday boxes closed Tuesday 18:00.
+CUTOFFS_BEFORE_CHANGE = {"tue": "sun 18:00", "thu": "tue 18:00", "sat": "thu 18:00"}
+CHANGE_DATE = "2026-03-10"                 # local date the change order took effect
+CHANGE_AT = "2026-03-10T00:00:00+00:00"   # same moment as a timestamp (Dublin is on UTC in March)
 LATE_CHANGE_APPLIES_TO = "following week"
 
 COMPLAINT_WINDOW_DAYS = 7          # REQ-09, counted from the order's delivered_at

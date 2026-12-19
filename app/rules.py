@@ -93,10 +93,15 @@ def new_address(text):
     m = re.search(r"(?:new address|address (?:is|to|:)|change (?:it |my address )?to|moving to|moved to|"
                   r"(?:deliver(?:ed)?|send|ship|post|redirect|forward)\b[^.\n]{0,40}?\bto)\s*[:\-]?\s*(.+)", text or "", re.I | re.S)
     if not m:
-        return None
+        # "change the delivery address for my Thursday box to 4 Harbour Road, ..."
+        if not re.search(r"address|deliver|send|ship", text or "", re.I):
+            return None
+        m = re.search(r"\bto\s+[:\-]?\s*(\d[^\n]*)", text or "", re.I)
+        if not m:
+            return None
     addr = m.group(1).strip().split("\n")[0].strip()
     addr = re.split(r"[.!?]\s+(?=(?:thanks?|thank|many|cheers|regards|kind|best|please|sorry|hi|we|i|it|the)\b)", addr, flags=re.I)[0]
-    addr = addr.strip().rstrip(".!")
+    addr = addr.strip().rstrip(".!?")
     return addr if len(addr) >= 6 and re.search(r"\d", addr) else None
 
 
