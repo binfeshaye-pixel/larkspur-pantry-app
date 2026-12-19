@@ -99,3 +99,24 @@ class Repair3(Base):
         self.assertIn("follow up", self.last_reply("t1"))
         self.assertTrue(self.last_reply("t1").endswith("The Larkspur Pantry team"))
         self.assertEqual(self.s.get("handoff", "t1")["why"], "approval rejected")
+
+
+class Repair4(Repair3.__mro__[1]):
+    def test_rejection_sends_exactly_one_reply_without_promises(self):   # REQ-07 / REQ-18
+        ticket(self.w, "t1", "Lamb Tagine missing", customer="office-9", order="oo")
+        self.go("t1")
+        self.assertEqual(self.w.written("helpdesk_reply"), [])           # nothing promised while waiting
+        self.assertEqual(self.w.tickets["t1"]["status"], "pending")
+        self.w.approvals["ap-1"]["status"] = "rejected"
+        self.decide_("ap-1", "rejected")
+        self.decide_("ap-1", "rejected", "d2")
+        replies = self.w.written("helpdesk_reply")
+        self.assertEqual(len(replies), 1)
+        self.assertIn("follow up", replies[0]["text"])
+        self.assertNotIn("confirmed", replies[0]["text"])
+        self.assertEqual(self.w.written("payments_refund"), [])
+        self.assertEqual(self.w.tickets["t1"]["status"], "pending")
+
+    def decide_(self, aid, word, rid="d1"):
+        return self.app.handle({"request_id": rid, "kind": "approval.decided", "virtual_now": SAT,
+                                "payload": {"approval_id": aid, "decision": word}})

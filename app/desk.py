@@ -384,7 +384,7 @@ class Desk:
             self.store.put("approval_idx", str(aid), st["tid"])
         st["summary"] = "waiting for approval of %s" % plan["kind"]
         self.save(st)
-        self.reply(st, "waiting", "Thanks for your patience! We've asked a colleague to check this and will be back in touch once it's confirmed.")
+        # no customer message while waiting: the only message is the outcome (REQ-18: one neutral follow-up, no promises)
         self.set_status(st, "pending")
         return self.out("deferred", st["summary"])
 
