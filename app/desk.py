@@ -146,7 +146,7 @@ class Desk:
             st["customer"] = str(fld(resp, "ticket", "customer", "customer_id") or first(p, "customer", "customer_id") or "")
             st["order_id"] = first({"o": fld(resp, "ticket", "order_id", "order")}, "o") or first(p, "order_id", "order")
             st["office"] = st["customer"].startswith(config.OFFICE_PREFIX)
-            st["sub_id"] = first({"s": fld(resp, "ticket", "subscription_id", "subscription")}, "s") or first(p, "subscription_id", "subscription")
+            st["sub_id"] = first({"s": fld(resp, "ticket", "subscription_id", "subscription")}, "s") or first(p, "subscription_id", "subscription") or rules.subscription_id(text)
             st["text"] = text
             self.save(st)
             if not text.strip():
@@ -316,6 +316,10 @@ class Desk:
             plan = {"kind": "skip", "sub_id": sub_id}
         else:
             weeks = rules.weeks_requested(text)
+            until = rules.until_date(text, now.astimezone(get_tz()).date()) if not weeks else None
+            if until:
+                plan = {"kind": "pause", "sub_id": sub_id, "until_date": until.isoformat()}
+                return self.timed(st, kind, day, now, plan)
             if not weeks:
                 return self.ask(st, "ask_weeks", "Happy to pause your box! For how many weeks would you like to pause?", "pause length")
             plan = {"kind": "pause", "sub_id": sub_id, "weeks": weeks}
@@ -330,8 +334,11 @@ class Desk:
         target = t["target"]
         plan["week"] = week_label(target)
         if plan["kind"] == "pause":
-            from datetime import timedelta
-            plan["until"] = week_label(target + timedelta(days=7 * plan["weeks"]))
+            from datetime import date, timedelta
+            if plan.get("until_date"):
+                plan["until"] = week_label(date.fromisoformat(plan["until_date"]))
+            else:
+                plan["until"] = week_label(target + timedelta(days=7 * plan["weeks"]))
         if t["late"] and plan["kind"] in ("swap", "address"):
             # no tool can aim these at the following week's box: a person applies them from that week
             plan["kind"] = "late_" + plan["kind"]

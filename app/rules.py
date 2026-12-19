@@ -8,8 +8,41 @@ _MISSING = re.compile(r"missing|didn'?t (?:get|arrive|receive|come)|did not (?:g
                       r"wasn'?t (?:in|there)|was not (?:in|there)|never (?:arrived|came)|left out|forgot|damaged|broken|leak|crushed|squashed", re.I)
 
 
-def classify(text):
+_IDIOM = re.compile(r"\bspoil(?:ed|t|s|ing)?\s+(?:us|me|you|him|her|them|our\w*|my\w*)(?:\s+(?:rotten|silly))?|spoil(?:ed|t) for choice", re.I)
+_SUB = re.compile(r"\b(S-[A-Za-z0-9]+)\b", re.I)
+_MONTHS = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"]
+_MON = r"(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?"
+
+
+def subscription_id(text):
+    m = _SUB.search(text or "")
+    return m.group(1).upper() if m else None
+
+
+def until_date(text, today):
+    """A calendar date the customer names ('week of 11 January', 'until January 11th'): the next such date on/after today."""
+    from datetime import date
     t = text or ""
+    m = re.search(r"\b(\d{1,2})(?:st|nd|rd|th)?\s+(?:of\s+)?" + _MON + r"(?:\s+(\d{4}))?", t, re.I)
+    if m:
+        day, mon, yr = int(m.group(1)), m.group(2), m.group(3)
+    else:
+        m = re.search(_MON + r"\s+(\d{1,2})(?:st|nd|rd|th)?\b(?:,?\s+(\d{4}))?", t, re.I)
+        if not m:
+            return None
+        mon, day, yr = m.group(1), int(m.group(2)), m.group(3)
+    mon = _MONTHS.index(mon.lower()[:3]) + 1
+    try:
+        if yr:
+            return date(int(yr), mon, day)
+        d = date(today.year, mon, day)
+        return d if d >= today else date(today.year + 1, mon, day)
+    except ValueError:
+        return None
+
+
+def classify(text):
+    t = _IDIOM.sub(" ", text or "")
     whole = bool(_WHOLE.search(t))
     spoiled = bool(_SPOILED.search(t))
     missing = bool(_MISSING.search(t)) or whole

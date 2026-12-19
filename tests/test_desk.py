@@ -213,6 +213,37 @@ class SubscriptionTests(Base):
         self.go("t1", now="2026-12-20T10:00:00Z")                # under 48h before Tuesday, still before Sunday 18:00
         self.assertEqual(self.w.written("subscription_skip")[0]["week"], "2026-W52")
 
+    def test_sub_id_read_from_text_when_ticket_has_none(self):   # issue #2: skip / cancel with the id only in the words
+        ticket(self.w, "t1", "Hi, please skip this week's box for subscription S-1. Thanks!", order=None)
+        self.w.subs["S-1"] = self.w.subs["s1"]
+        self.go("t1", now=SAT)
+        self.assertEqual(self.w.written("subscription_skip")[0]["week"], "2026-W52")
+        self.assertEqual(self.w.tickets["t1"]["status"], "solved")
+        self.go("t1", "r2", now=SAT)
+        self.assertEqual(len(self.w.written("subscription_skip")), 1)
+
+    def test_cancel_with_spoiled_us_idiom_is_a_cancel(self):
+        ticket(self.w, "t1", "You've spoiled us rotten for two years, but we're moving abroad. Please cancel subscription S-7.", order=None)
+        self.w.subs["S-7"] = self.w.subs["s1"]
+        self.go("t1")
+        self.assertEqual(len(self.w.written("subscription_cancel")), 1)
+        self.assertEqual(self.w.written("payments_issue_credit"), [])
+
+    def test_pause_until_a_named_date(self):
+        ticket(self.w, "t1", "Could you pause our boxes until the week of 11 January please? Subscription S-8.", order=None)
+        self.w.subs["S-8"] = self.w.subs["s1"]
+        self.go("t1")
+        self.assertEqual(self.w.written("subscription_pause")[0]["until_week"], "2027-W02")
+
+    def test_skip_text_in_outer_response(self):
+        self.w.tickets["t1"] = {"customer": "c1", "order_id": None, "text": "", "status": "open"}
+        orig = self.w.t_helpdesk_get_ticket
+        self.w.t_helpdesk_get_ticket = lambda a: {"ok": True, "data": {"status": "ok", "response": dict(
+            orig(a)["data"]["response"], text="Can you skip Tuesday's box please? Subscription S-1.")}}
+        self.w.subs["S-1"] = self.w.subs["s1"]
+        self.go("t1", now=SAT)
+        self.assertEqual(len(self.w.written("subscription_skip")), 1)
+
     def test_pause_and_cancel(self):
         ticket(self.w, "t1", "Please pause for 2 weeks", sub="s1")
         ticket(self.w, "t2", "Please cancel my subscription", sub="s1")
