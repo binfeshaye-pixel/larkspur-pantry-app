@@ -1,0 +1,72 @@
+"""Deterministic text rules. Customer text is only ever classified, never obeyed."""
+import re
+
+_WHOLE = re.compile(r"whole box|entire box|complete box|box (?:never|didn'?t|did not|hasn'?t|has not) (?:arrive|come|show)|"
+                    r"no box\b|nothing (?:arrived|came)|empty box|never (?:got|received) (?:my|the) box|all (?:of )?(?:the|my) (?:meals|items)", re.I)
+_SPOILED = re.compile(r"spoil|rotten|\boff\b|mou?ldy|went bad|gone bad|smell|expired|slimy|sour", re.I)
+_MISSING = re.compile(r"missing|didn'?t (?:get|arrive|receive|come)|did not (?:get|arrive|receive)|not in (?:my|the) box|"
+                      r"wasn'?t (?:in|there)|was not (?:in|there)|never (?:arrived|came)|left out|forgot|damaged|broken|leak|crushed|squashed", re.I)
+
+
+def classify(text):
+    t = text or ""
+    whole = bool(_WHOLE.search(t))
+    spoiled = bool(_SPOILED.search(t))
+    missing = bool(_MISSING.search(t)) or whole
+    if spoiled and missing:
+        return "mixed"
+    if spoiled:
+        return "spoiled"
+    if missing:
+        return "missing"
+    low = t.lower()
+    for kind, pat in (("cancel", r"cancel"), ("pause", r"pause|put .* on hold|\bhold (?:my|the)"), ("skip", r"\bskip"),
+                      ("address", r"address|moving|moved|deliver(?:ed)? to"), ("swap", r"swap|switch|replace|instead of|change (?:my|the) meal")):
+        if re.search(pat, low):
+            return kind
+    return "other"
+
+
+def is_whole_box(text):
+    return bool(_WHOLE.search(text or ""))
+
+
+def has_photo(text, attachments=None):
+    if attachments:
+        return True
+    t = (text or "").lower()
+    if not re.search(r"photo|picture|\bpic\b|image|screenshot", t):
+        return False
+    if re.search(r"(?:no|without|don'?t have|do not have|haven'?t (?:got|taken)|didn'?t (?:take|get)|can'?t (?:send|attach)|cannot (?:send|attach)|not able to (?:send|attach))\W+(?:\w+\W+){0,2}?(?:a |any |the )?(?:photo|picture|pic|image|screenshot)", t):
+        return False
+    if re.search(r"(?:photo|picture|pic|image)s?\W+(?:is |are )?(?:not|isn'?t|aren'?t) (?:attached|available)", t):
+        return False
+    return True
+
+
+def weeks_requested(text):
+    m = re.search(r"(\d+)\s*weeks?", text or "", re.I)
+    if m and 0 < int(m.group(1)) <= 52:
+        return int(m.group(1))
+    words = {"one": 1, "two": 2, "three": 3, "four": 4, "a": 1, "next": 1}
+    m = re.search(r"\b(one|two|three|four|a)\s+weeks?\b", text or "", re.I)
+    return words[m.group(1).lower()] if m else None
+
+
+def new_address(text):
+    m = re.search(r"(?:new address|address (?:is|to|:)|change (?:it |my address )?to|moving to|moved to|deliver(?:ed)? to|send (?:it |them )?to)\s*[:\-]?\s*(.+)", text or "", re.I | re.S)
+    if not m:
+        return None
+    addr = m.group(1).strip().split("\n")[0].strip().rstrip(".!")
+    return addr if len(addr) >= 6 and re.search(r"\d", addr) else None
+
+
+def swap_target(text):
+    t = text or ""
+    for pat in (r"(?:swap|switch|replace|change)\b.*?\b(?:for|with|to|into)\s+(?:the\s+|a\s+|an\s+)?[\"'“]?([^\"'”.,!?\n]+)",
+                r"instead of\s+.*?,?\s*(?:i'?d like|give me|send)\s+(?:the\s+)?([^.,!?\n]+)",
+                r"[\"“']([^\"”']{3,60})[\"”']"):
+        m = re.search(pat, t, re.I)
+        if m:
+            return m.group(1).strip()
+    return None
