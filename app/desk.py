@@ -128,6 +128,9 @@ class Desk:
         tid = str(tid)
         with self.store.named_lock("ticket:%s" % tid):
             st = self.store.get("ticket", tid) or {"tid": tid, "steps": {}}
+            if "rules" not in st and not st.get("plan") and not st.get("phase"):
+                # the rule set a record is opened under; records without it were opened by the previous version
+                st["rules"] = "v2" if (now is not None and now >= parse_dt(config.CHANGE_AT)) else "v1"
             ptext = first(p, "text", "message", "body")
             if st.get("phase") == "awaiting_approval":
                 return self.out("deferred", st.get("summary") or "waiting for approval")
@@ -236,7 +239,12 @@ class Desk:
                 return self.handoff(st, "claimed amount above the order total")
         except (TypeError, ValueError):
             pass
-        plan = {"kind": "refund" if kind == "missing" else "credit", "order_id": str(order_id), "amount": int(amount)}
+        if st.get("rules") == "v2":
+            plan = {"kind": "refund", "order_id": str(order_id), "amount": int(amount)}
+            if kind == "spoiled":
+                plan["spoiled"] = True
+        else:
+            plan = {"kind": "refund" if kind == "missing" else "credit", "order_id": str(order_id), "amount": int(amount)}
         return self.decide(st, plan)
 
     # ---- subscription changes
@@ -360,12 +368,16 @@ class Desk:
     def decide(self, st, plan):
         amount = plan.get("amount", 0)
         st["plan"] = plan
-        needs = st.get("office") or (plan["kind"] in ("refund", "credit") and amount > config.AUTO_LIMIT_MINOR)
+        limit, accounts = config.AUTO_LIMIT_MINOR, False
+        if st.get("rules") == "v2" and plan["kind"] == "refund":
+            accounts = True
+            limit = config.SPOILED_AUTO_LIMIT_MINOR if plan.get("spoiled") else config.MISSING_AUTO_LIMIT_MINOR
+        needs = st.get("office") or (plan["kind"] in ("refund", "credit") and amount > limit)
         if not needs:
             st["phase"] = "ready"
             self.save(st)
             return self.run_plan(st, plan)
-        channel = config.OFFICE_CHANNEL if st.get("office") else config.APPROVAL_CHANNEL
+        channel = config.OFFICE_CHANNEL if st.get("office") else (config.ACCOUNTS_CHANNEL if accounts else config.APPROVAL_CHANNEL)
         if not channel:
             st.pop("plan", None)
             return self.handoff(st, "%s needs approval and no approval channel is configured" % plan["kind"])
@@ -511,7 +523,7 @@ class Desk:
                             st["phase"] = None
                             return self.handoff(st, "refund of %s exceeds what remains on the order" % fmt_minor(amount))
                         tool = "payments_refund" if kind == "refund" else "payments_issue_credit"
-                        why = "Missing or damaged item, ticket %s" % tid if kind == "refund" else "Spoiled item with photo, ticket %s" % tid
+                        why = ("Spoiled item with photo, ticket %s" % tid if plan.get("spoiled") else "Missing or damaged item, ticket %s" % tid) if kind == "refund" else "Spoiled item with photo, ticket %s" % tid
                         ok, _, err = self.call(tool, {"order_id": order_id, "amount": amount, "reason": why,
                                                       "idempotency_key": "%s:%s:%s:%d" % (kind, order_id, tid, amount)})
                         if not ok:
@@ -532,7 +544,8 @@ class Desk:
             self.save(st)
             return self.out("handled", st["summary"])
         if kind == "refund":
-            msg = "We're so sorry about the missing item. We've refunded %s to your card; it can take a little while to show up." % fmt_minor(amount)
+            what = "Thanks for the photo, and sorry about that! " if plan.get("spoiled") else "We're so sorry about the missing item. "
+            msg = what + "We've refunded %s to your card; it can take a little while to show up." % fmt_minor(amount)
         else:
             msg = "Thanks for the photo, and sorry about that! We've added %s of store credit to your account." % fmt_minor(amount)
         self.reply(st, "done", msg)

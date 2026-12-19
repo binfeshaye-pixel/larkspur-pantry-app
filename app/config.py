@@ -2,11 +2,18 @@
 
 TZ = "Europe/Dublin"
 # REQ-01 / REQ-02: Declan's cutoffs win over the stale 48-hour policy page and over kitchen_get_cutoffs.
-CUTOFFS = {"tue": "sun 18:00", "thu": "tue 18:00", "sat": "thu 18:00"}
+# Change order larkspur-change-1: Thursday boxes now close Tuesday 12:00 (was Tuesday 18:00).
+CUTOFFS = {"tue": "sun 18:00", "thu": "tue 12:00", "sat": "thu 18:00"}
+CHANGE_AT = "2026-03-10T13:00:00+00:00"   # virtual time the change order took effect
 LATE_CHANGE_APPLIES_TO = "following week"
 
 COMPLAINT_WINDOW_DAYS = 7          # REQ-09, counted from the order's delivered_at
 AUTO_LIMIT_MINOR = 3000            # REQ-11: refunds/credits above this need approval (30.00 euro)
+# Change order: missing-item refunds above 20.00 need Aoife's approval in #accounts (REQ-11).
+MISSING_AUTO_LIMIT_MINOR = 2000
+# Spoiled-item card refunds (REQ-05, replaces store credit): earlier default limit stays (open assumption).
+SPOILED_AUTO_LIMIT_MINOR = 3000
+ACCOUNTS_CHANNEL = "#accounts"
 CURRENCY_SYMBOL = "€"
 
 OFFICE_PREFIX = "office-"          # REQ-07

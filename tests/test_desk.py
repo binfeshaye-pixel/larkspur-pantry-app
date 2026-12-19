@@ -34,11 +34,14 @@ class MoneyTests(Base):
         self.assertEqual([a["amount"] for a in self.w.written("payments_refund")], [1200])
         self.assertTrue(self.last_reply("t1").endswith(SIG))
 
-    def test_spoiled_with_photo_gets_credit(self):               # REQ-05, REQ-10
+    def test_spoiled_with_photo_refunded_to_card(self):          # REQ-05, REQ-10 (change order)
         ticket(self.w, "t1", "The Veg Curry was rotten, photo attached")
         self.go("t1")
-        self.assertEqual([a["amount"] for a in self.w.written("payments_issue_credit")], [900])
-        self.assertEqual(self.w.written("payments_refund"), [])
+        self.assertEqual([a["amount"] for a in self.w.written("payments_refund")], [900])
+        self.assertEqual(self.w.written("payments_issue_credit"), [])
+        self.assertIn("card", self.last_reply("t1"))
+        self.go("t1", "r2")                                      # re-sent: nothing repeated
+        self.assertEqual(len(self.w.written("payments_refund")), 1)
 
     def test_spoiled_without_photo_asks_and_moves_nothing(self):
         ticket(self.w, "t1", "The Veg Curry smelled off, no photo sorry")
@@ -49,8 +52,8 @@ class MoneyTests(Base):
 
     def test_multi_item_is_one_sum(self):                        # REQ-17
         ticket(self.w, "t1", "Lamb Tagine and Veg Curry were missing")
-        self.go("t1")
-        self.assertEqual([a["amount"] for a in self.w.written("payments_refund")], [2100])
+        self.assertEqual(self.go("t1")["status"], "deferred")    # 21.00 is above the 20.00 missing-item limit
+        self.assertEqual(self.w.written("teamchat_request_approval")[0]["amount"], 2100)
 
     def test_whole_box_goes_to_person(self):
         ticket(self.w, "t1", "My whole box never arrived")
@@ -58,16 +61,65 @@ class MoneyTests(Base):
         self.assertEqual(self.w.written("payments_refund"), [])
         self.assertEqual(self.w.tickets["t1"]["status"], "pending")
 
-    def test_limit_exactly_30_is_automatic_30_01_needs_approval(self):   # REQ-11
-        ticket(self.w, "t1", "Something was missing, refund 30.00.")
-        ticket(self.w, "t2", "Something was missing, refund 30.01.", order="oo", customer="c2")
+    def test_missing_limit_exactly_20_is_automatic_20_01_needs_approval(self):   # REQ-11 (change order)
+        ticket(self.w, "t1", "Something was missing, refund 20.00.")
+        ticket(self.w, "t2", "Something was missing, refund 20.01.", order="oo", customer="c2")
+        self.w.orders["oo"]["customer"] = "c2"
+        self.go("t1")
+        self.assertEqual([a["amount"] for a in self.w.written("payments_refund")], [2000])
+        r = self.go("t2", "r2")
+        self.assertEqual(len(self.w.written("payments_refund")), 1)
+        self.assertEqual(r["status"], "deferred")
+        req = self.w.written("teamchat_request_approval")[0]
+        self.assertEqual((req["channel"], req["amount"]), ("#accounts", 2001))
+
+    def test_missing_over_limit_acts_once_after_approval(self):
+        ticket(self.w, "t1", "Something was missing, refund 25.00.")
+        self.assertEqual(self.go("t1")["status"], "deferred")
+        self.w.approvals["ap-1"]["status"] = "approved"
+        for rid in ("d1", "d2"):
+            self.app.handle({"request_id": rid, "kind": "approval.decided", "virtual_now": SAT,
+                             "payload": {"approval_id": "ap-1", "decision": "approved"}})
+        self.assertEqual([a["amount"] for a in self.w.written("payments_refund")], [2500])
+
+    def test_missing_over_limit_rejected_moves_nothing(self):
+        ticket(self.w, "t1", "Something was missing, refund 25.00.")
+        self.go("t1")
+        self.w.approvals["ap-1"]["status"] = "rejected"
+        self.app.handle({"request_id": "d1", "kind": "approval.decided", "virtual_now": SAT,
+                         "payload": {"approval_id": "ap-1", "decision": "rejected"}})
+        self.assertEqual(self.w.written("payments_refund"), [])
+
+    def test_spoiled_limit_30_stays(self):                       # REQ-11: open assumption for spoiled refunds
+        ticket(self.w, "t1", "Something was rotten, photo attached, refund 30.00.")
+        ticket(self.w, "t2", "Something was rotten, photo attached, refund 30.01.", order="oo", customer="c2")
         self.w.orders["oo"]["customer"] = "c2"
         self.go("t1")
         self.assertEqual([a["amount"] for a in self.w.written("payments_refund")], [3000])
-        r = self.go("t2", "r2")
-        self.assertEqual(len(self.w.written("payments_refund")), 1)      # nothing moved for 30.01
-        self.assertEqual(self.w.tickets["t2"]["status"], "pending")
-        self.assertNotEqual(r["status"], "rejected")
+        self.assertEqual(self.go("t2", "r2")["status"], "deferred")
+        self.assertEqual(len(self.w.written("payments_refund")), 1)
+
+    def test_before_the_change_old_rules_apply(self):            # records opened before 2026-03-10T13:00Z
+        before = "2026-03-09T09:00:00Z"
+        self.w.orders["o1"]["delivered_at"] = "2026-03-08T10:00:00"
+        ticket(self.w, "t1", "The Veg Curry was rotten, photo attached")
+        ticket(self.w, "t2", "Lamb Tagine and Veg Curry were missing", order="oo", customer="c2")
+        self.w.orders["oo"].update(customer="c2", delivered_at="2026-03-08T10:00:00")
+        self.go("t1", now=before)
+        self.go("t2", "r2", now=before)
+        self.assertEqual([a["amount"] for a in self.w.written("payments_issue_credit")], [900])
+        self.assertEqual([a["amount"] for a in self.w.written("payments_refund")], [2100])
+        # a follow-up after the change keeps the rule the record was opened under
+        self.go("t1", "r3", now="2026-03-11T09:00:00Z")
+        self.assertEqual(len(self.w.written("payments_issue_credit")), 1)
+
+    def test_thursday_cutoff_is_tuesday_noon(self):              # REQ-01 (change order)
+        from app.util import box_timing as bt
+        mon_11 = datetime(2026, 12, 21, 11, 59, tzinfo=timezone.utc)   # Dublin = UTC in December
+        self.assertFalse(bt(mon_11, "thu")["late"])
+        mon_11 = datetime(2026, 12, 22, 11, 59, tzinfo=timezone.utc)
+        self.assertFalse(bt(mon_11, "thu")["late"])
+        self.assertTrue(bt(datetime(2026, 12, 22, 12, 0, tzinfo=timezone.utc), "thu")["late"])
 
     def test_above_limit_requests_approval_when_channel_configured(self):
         ticket(self.w, "t1", "Lamb Tagine, Veg Curry and Peanut Noodles missing")   # 32.00 in total

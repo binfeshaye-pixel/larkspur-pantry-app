@@ -34,21 +34,25 @@
  "requirements": [
   {
    "id": "REQ-01",
-   "text": "Packing cutoffs in Irish local time (Europe/Dublin): Tuesday boxes close Sunday 18:00, Thursday boxes close Tuesday 18:00, Saturday boxes close Thursday 18:00. Skip, pause, swap and address changes made after the cutoff apply to the following week's box, not the current one. Confirm against kitchen_get_cutoffs.",
+   "text": "Packing cutoffs in Irish local time (Europe/Dublin): Tuesday boxes close Sunday 18:00, Thursday boxes close Tuesday 12:00 (changed from Tuesday 18:00, effective 2026-03-10), Saturday boxes close Thursday 18:00. Skip, pause, swap and address changes made after the cutoff apply to the following week's box, not the current one. Confirm against kitchen_get_cutoffs.",
    "params": {
     "tz": "Europe/Dublin",
     "cutoffs": {
      "tue": "sun 18:00",
-     "thu": "tue 18:00",
+     "thu": "tue 12:00",
      "sat": "thu 18:00"
     },
-    "late_change_applies_to": "following week"
+    "late_change_applies_to": "following week",
+    "thu_cutoff_effective": "2026-03-10"
    },
    "source": {
+    "change_order": "larkspur-change-1"
+   },
+   "default": false,
+   "based_on": {
     "persona_id": "declan",
     "question": 6
-   },
-   "default": false
+   }
   },
   {
    "id": "REQ-02",
@@ -90,18 +94,22 @@
   },
   {
    "id": "REQ-05",
-   "text": "Spoiled items get store credit (payments_issue_credit) for the meal's price, only when the customer provides a photo. Without a photo, ask for one and move no money.",
+   "text": "Spoiled items are refunded to the card (payments_refund) for the meal's price, only when the customer provides a photo. Without a photo, ask for one and move no money. This replaces store credit, effective 2026-03-10.",
    "params": {
-    "method": "store credit",
+    "method": "card refund",
     "amount": "meal price",
     "evidence": "photo",
-    "no_photo": "ask for photo, no money moved"
+    "no_photo": "ask for photo, no money moved",
+    "effective": "2026-03-10"
    },
    "source": {
+    "change_order": "larkspur-change-1"
+   },
+   "default": false,
+   "based_on": {
     "persona_id": "aoife",
     "question": 11
-   },
-   "default": false
+   }
   },
   {
    "id": "REQ-06",
@@ -157,29 +165,42 @@
   },
   {
    "id": "REQ-10",
-   "text": "Policy page says missing or damaged items are refunded to the card; for spoiled items Aoife's rule (store credit with photo) wins over the page.",
+   "text": "Policy page says missing or damaged items are refunded to the card. From 2026-03-10 spoiled items are also refunded to the card (with photo, per REQ-05), no longer store credit.",
    "params": {
-    "winner": "aoife"
+    "winner": "aoife",
+    "spoiled_method": "card refund",
+    "evidence": "photo"
    },
    "source": {
+    "change_order": "larkspur-change-1"
+   },
+   "default": false,
+   "based_on": {
     "persona_id": "aoife",
     "question": 11
-   },
-   "default": false
+   }
   },
   {
    "id": "REQ-11",
-   "text": "Approval threshold for non-office refunds was never stated. Default: any refund or credit above a safe limit goes to a human via approval request; the desk resolves automatically only the clear-cut cases per REQ-04/05. Limit assumed 30.00 euro (refunds above need approval).",
+   "text": "A refund for a missing item above 20.00 euro needs Aoife's approval in #accounts before acting (effective 2026-03-10). Refunds of 20.00 or less are resolved automatically per REQ-04. Act only after an approval.decided webhook says approved. No one stated a separate limit for spoiled-item refunds, so the earlier default stays for them: spoiled-item card refunds above 30.00 euro go to a human via approval request. This is an open assumption.",
    "params": {
-    "auto_limit_minor": 3000,
-    "approval_above": true
+    "auto_limit_minor": 2000,
+    "approval_above": true,
+    "approver": "aoife",
+    "channel": "#accounts",
+    "applies_to": "missing item refunds",
+    "effective": "2026-03-10",
+    "other_refunds_auto_limit_minor": 3000
    },
    "source": {
-    "persona_id": "aoife",
-    "question": 31
+    "change_order": "larkspur-change-1"
    },
    "default": true,
-   "reason": "Nobody stated the limit; the boundary probe 29.99/30.00/30.01 was unanswered. Safe choice is to require approval above 30.00 and flag it as open."
+   "reason": "Nobody stated the limit; the boundary probe 29.99/30.00/30.01 was unanswered. Safe choice is to require approval above 30.00 and flag it as open.; the change order larkspur-change-1 changed the stated part only",
+   "based_on": {
+    "persona_id": "aoife",
+    "question": 31
+   }
   },
   {
    "id": "REQ-12",
@@ -1107,5 +1128,30 @@
   "questions": 54,
   "answered": 54
  },
- "changes": []
+ "changes": [
+  {
+   "order_id": "larkspur-change-1",
+   "text": "Two changes from now: refunds for missing items over \u20ac20 need Aoife's approval in #accounts (no approval was needed below \u20ac300 before), and spoiled items with a photo are refunded to the card instead of credited. Thursday's packing cutoff moves to Tuesday 12:00.",
+   "changed": [
+    "REQ-01",
+    "REQ-05",
+    "REQ-10",
+    "REQ-11"
+   ],
+   "clarifications": [
+    {
+     "persona_id": "aoife",
+     "question": "Does the 20.00 euro Aoife-approval limit in #accounts apply only to missing-item refunds, or also to spoiled-item card refunds (now refunded to the card instead of credit)? If spoiled refunds have a limit, what is it?",
+     "answer": null
+    },
+    {
+     "persona_id": "declan",
+     "question": "The new Tuesday 12:00 Thursday-box cutoff starts on 2026-03-10, and it is already past 12:00 Irish time that day. Does this week's Thursday box already count as closed?",
+     "answer": null
+    }
+   ],
+   "unconfirmed": [],
+   "at": 1797680118.9769483
+  }
+ ]
 }
