@@ -314,9 +314,10 @@ class Desk:
                 return self.ask(st, "ask_meal", "Happy to swap! Which meal would you like instead?", "which meal")
             allergens = [str(a).strip().lower() for a in (fld(sresp, "subscription", "allergens") or []) if str(a).strip()]
             hit = None
-            for m in fld(sresp, "subscription", "meals") or []:
-                if meal_name(m).lower() == want.lower():
-                    hit = m
+            for key in ("available_swaps", "meals"):   # the wanted meal is normally one of the offered swaps
+                for m in fld(sresp, "subscription", key) or []:
+                    if hit is None and meal_name(m).strip().lower() == want.strip().lower():
+                        hit = m
             mal = meal_allergens(hit) if hit is not None else None
             clash = [a for a in allergens if a in want.lower() or (mal and a in mal)]
             if clash:
