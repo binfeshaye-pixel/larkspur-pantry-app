@@ -200,7 +200,7 @@ def box_timing(now, day, tz=None):
     today = local.date()
     nxt = today + timedelta(days=(WEEKDAYS.index(day) - today.weekday()) % 7)
     cut = cutoff_dt(nxt, config.CUTOFFS[day], tz)
-    late = local > cut
+    late = local >= cut      # the box closes AT the cutoff time
     target = nxt + timedelta(days=7) if late else nxt
     return {"next_box": nxt, "late": late, "target": target, "cutoff": cut}
 
@@ -208,3 +208,14 @@ def box_timing(now, day, tz=None):
 def week_label(d):
     y, w, _ = d.isocalendar()
     return "%d-W%02d" % (y, w)
+
+
+def box_timing_for(now, day, week_date, tz=None):
+    """Like box_timing for the box of the week containing week_date (a customer-named week)."""
+    tz = tz or get_tz()
+    local = now.astimezone(tz)
+    monday = week_date - timedelta(days=week_date.weekday())
+    box = monday + timedelta(days=WEEKDAYS.index(day))
+    cut = cutoff_dt(box, config.CUTOFFS[day], tz)
+    late = local >= cut
+    return {"next_box": box, "late": late, "target": box + timedelta(days=7) if late else box, "cutoff": cut}

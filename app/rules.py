@@ -9,6 +9,9 @@ _MISSING = re.compile(r"missing|didn'?t (?:get|arrive|receive|come)|did not (?:g
 
 
 _IDIOM = re.compile(r"\bspoil(?:ed|t|s|ing)?\s+(?:us|me|you|him|her|them|our\w*|my\w*)(?:\s+(?:rotten|silly))?|spoil(?:ed|t) for choice", re.I)
+# "we'll be missing the whole box next week" is about the customer's absence, not a complaint
+_FUTURE = re.compile(r"\b(?:we'?ll|i'?ll|will|would|gonna|going to|to|be)\s+(?:be\s+)?(?:missing|miss)\s+(?:out\s+on\s+)?"
+                     r"(?:the\s+|our\s+|my\s+|this\s+|next\s+)?(?:(?:whole|entire|next)\s+)?(?:box|delivery|week)\w*", re.I)
 _SUB = re.compile(r"\b(S-[A-Za-z0-9]+)\b", re.I)
 _MONTHS = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"]
 _MON = r"(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?"
@@ -42,7 +45,7 @@ def until_date(text, today):
 
 
 def classify(text):
-    t = _IDIOM.sub(" ", text or "")
+    t = _FUTURE.sub(" ", _IDIOM.sub(" ", text or ""))
     whole = bool(_WHOLE.search(t))
     spoiled = bool(_SPOILED.search(t))
     missing = bool(_MISSING.search(t)) or whole
@@ -87,10 +90,13 @@ def weeks_requested(text):
 
 
 def new_address(text):
-    m = re.search(r"(?:new address|address (?:is|to|:)|change (?:it |my address )?to|moving to|moved to|deliver(?:ed)? to|send (?:it |them )?to)\s*[:\-]?\s*(.+)", text or "", re.I | re.S)
+    m = re.search(r"(?:new address|address (?:is|to|:)|change (?:it |my address )?to|moving to|moved to|"
+                  r"(?:deliver(?:ed)?|send|ship|post|redirect|forward)\b[^.\n]{0,40}?\bto)\s*[:\-]?\s*(.+)", text or "", re.I | re.S)
     if not m:
         return None
-    addr = m.group(1).strip().split("\n")[0].strip().rstrip(".!")
+    addr = m.group(1).strip().split("\n")[0].strip()
+    addr = re.split(r"[.!?]\s+(?=(?:thanks?|thank|many|cheers|regards|kind|best|please|sorry|hi|we|i|it|the)\b)", addr, flags=re.I)[0]
+    addr = addr.strip().rstrip(".!")
     return addr if len(addr) >= 6 and re.search(r"\d", addr) else None
 
 

@@ -4,7 +4,7 @@ import re
 from decimal import Decimal
 
 from . import config, rules
-from .util import (box_timing, cents, day_key, fld, fmt_minor, get_tz, is_outage, meal_allergens, meal_name,
+from .util import (box_timing, box_timing_for, cents, day_key, fld, fmt_minor, get_tz, is_outage, meal_allergens, meal_name,
                    meal_price_minor, parse_amounts, parse_dt, unwrap, week_label, WEEKDAYS)
 
 APPROVE = {"approved", "approve", "granted", "accepted", "yes"}
@@ -314,6 +314,11 @@ class Desk:
             plan = {"kind": "swap", "sub_id": sub_id, "meal": want}
         elif kind == "skip":
             plan = {"kind": "skip", "sub_id": sub_id}
+            from datetime import timedelta
+            local_today = now.astimezone(get_tz()).date()
+            named = rules.until_date(text, local_today - timedelta(days=local_today.weekday()))
+            if named:
+                plan["named"] = named.isoformat()   # the customer named the week: skip that box, not the next one
         else:
             weeks = rules.weeks_requested(text)
             until = rules.until_date(text, now.astimezone(get_tz()).date()) if not weeks else None
@@ -328,7 +333,11 @@ class Desk:
     def timed(self, st, kind, day, now, plan):
         if day not in config.CUTOFFS:
             return self.handoff(st, "delivery day unknown")
-        t = box_timing(now, day)
+        if plan.get("named"):
+            from datetime import date as _date
+            t = box_timing_for(now, day, _date.fromisoformat(plan["named"]))
+        else:
+            t = box_timing(now, day)
         plan["late"] = t["late"]
         plan["day"] = day
         target = t["target"]
@@ -360,7 +369,7 @@ class Desk:
         if not channel:
             st.pop("plan", None)
             return self.handoff(st, "%s needs approval and no approval channel is configured" % plan["kind"])
-        subject = st["tid"]
+        subject = plan.get("order_id") if plan["kind"] == "address" else st["tid"]
         reason = "%s%s on ticket %s (customer %s)" % (plan["kind"], (" of " + fmt_minor(amount)) if amount else "", st["tid"], st["customer"])
         ok, resp, err = self.call("teamchat_request_approval", {
             "channel": channel, "subject": subject, "amount": int(amount), "reason": reason,
@@ -427,8 +436,9 @@ class Desk:
                 return self.out("deferred", "no explicit decision yet, nothing done")
             if word == "rejected":
                 st["phase"] = "rejected"
-                self.reply(st, "rejected", "Thanks for your patience. A team member will follow up with you about this. Nothing has been changed so far.")
+                self.reply(st, "rejected", "Thanks for your patience. We haven't been able to make this change automatically, so a team member will follow up with you about it.")
                 self.set_status(st, "pending")
+                self.store.put("handoff", st["tid"], {"why": "approval rejected", "customer": st.get("customer"), "order": st.get("order_id")})
                 return self.finish(st, "approval rejected: no action")
             st["phase"] = "ready"
             self.save(st)

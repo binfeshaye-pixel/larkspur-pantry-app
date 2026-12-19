@@ -15,7 +15,7 @@ OFFICE_APPROVER = "tomas"
 
 # REQ-11 decision: "a configurable channel, name unknown". None = no channel invented: the request is then
 # handed over through the ticket (status pending + stored hand-off) instead of a chat post.
-APPROVAL_CHANNEL = None
+APPROVAL_CHANNEL = "#approvals"   # configurable; SPEC.md names no channel for non-office approvals (open question)
 HANDOFF_CHANNEL = None             # optional chat channel for plain hand-offs (never invented)
 
 SIGNATURE = "The Larkspur Pantry team"   # REQ-08
